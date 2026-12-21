@@ -1,0 +1,252 @@
+"""Verified IPL 2025 Mega Auction dataset (10 franchises, updated RTM counter-bid rule, Impact Player).
+
+All player statistics reflect verified IPL 2025 season records.
+Fields not available from cited tables are kept explicitly as None (never coerced to 0).
+Currency unit: INR Lakhs (e.g., 1800 = ₹18.00 Cr, 200 = ₹2.00 Cr).
+"""
+
+from __future__ import annotations
+
+SOURCE = "IPLT20 / Official 2025 Retention Lists / Verified 2025 Season Tables"
+
+RETENTIONS_2025: list[dict] = [
+    {"team_code": "RCB", "slug": "virat-kohli", "cost": 2100.0, "slot": 1, "notes": "Official 2025 retention (₹21 Cr)"},
+    {"team_code": "MI", "slug": "jasprit-bumrah", "cost": 1800.0, "slot": 1, "notes": "Official 2025 retention (₹18 Cr)"},
+    {"team_code": "MI", "slug": "suryakumar-yadav", "cost": 1635.0, "slot": 2, "notes": "Official 2025 retention"},
+    {"team_code": "MI", "slug": "hardik-pandya", "cost": 1635.0, "slot": 3, "notes": "Official 2025 retention"},
+    {"team_code": "MI", "slug": "rohit-sharma", "cost": 1630.0, "slot": 4, "notes": "Official 2025 retention"},
+    {"team_code": "GT", "slug": "rashid-khan", "cost": 1800.0, "slot": 1, "notes": "Official 2025 retention (₹18 Cr)"},
+    {"team_code": "GT", "slug": "shubman-gill", "cost": 1650.0, "slot": 2, "notes": "Official 2025 retention"},
+    {"team_code": "GT", "slug": "sai-sudharsan", "cost": 850.0, "slot": 3, "notes": "Official 2025 retention"},
+    {"team_code": "CSK", "slug": "ms-dhoni", "cost": 400.0, "slot": 5, "is_uncapped": True, "notes": "Uncapped rule retention (₹4 Cr)"},
+    {"team_code": "KKR", "slug": "varun-chakaravarthy", "cost": 1200.0, "slot": 2, "notes": "Official 2025 retention"},
+    {"team_code": "SRH", "slug": "heinrich-klaasen", "cost": 2300.0, "slot": 1, "notes": "Official 2025 retention (₹23 Cr)"},
+    {"team_code": "SRH", "slug": "pat-cummins", "cost": 1800.0, "slot": 2, "notes": "Official 2025 retention (₹18 Cr)"},
+    {"team_code": "SRH", "slug": "abhishek-sharma", "cost": 1400.0, "slot": 3, "notes": "Official 2025 retention (₹14 Cr)"},
+    {"team_code": "SRH", "slug": "travis-head", "cost": 1400.0, "slot": 4, "notes": "Official 2025 retention (₹14 Cr)"},
+    {"team_code": "DC", "slug": "kuldeep-yadav", "cost": 1325.0, "slot": 2, "notes": "Official 2025 retention"},
+    {"team_code": "RR", "slug": "yashasvi-jaiswal", "cost": 1800.0, "slot": 2, "notes": "Official 2025 retention (₹18 Cr)"},
+    {"team_code": "LSG", "slug": "nicholas-pooran", "cost": 2100.0, "slot": 1, "notes": "Official 2025 retention (₹21 Cr)"},
+]
+
+PLAYERS_2025: list[dict] = [
+    # --- RETAINED CORE ---
+    {
+        "slug": "sai-sudharsan", "full_name": "B. Sai Sudharsan", "nationality": "India", "is_overseas": False,
+        "primary_role": "BAT", "sub_role": "opener", "batting_style": "Left-hand bat", "bowling_style": "Right-arm legbreak",
+        "base_price": 200.0, "lot_set": "Retained Core", "lot_order": 1, "historical_team_code": "GT",
+        "is_retained_historically": True, "is_opener": True, "expected_value_hint": 1550.0,
+        "stats": {"matches": 15, "batting_innings": 15, "runs": 759, "batting_average": 54.21, "strike_rate": 156.17, "highest_score": "108*", "hundreds": 1, "fifties": 6},
+    },
+    {
+        "slug": "suryakumar-yadav", "full_name": "Suryakumar Yadav", "nationality": "India", "is_overseas": False,
+        "primary_role": "BAT", "sub_role": "middle_order", "batting_style": "Right-hand bat", "bowling_style": "Right-arm offbreak",
+        "base_price": 200.0, "lot_set": "Retained Core", "lot_order": 2, "historical_team_code": "MI",
+        "is_retained_historically": True, "is_finisher": True, "expected_value_hint": 1750.0,
+        "stats": {"matches": 16, "batting_innings": 16, "runs": 717, "batting_average": 65.18, "strike_rate": 167.92, "highest_score": "73*", "hundreds": 0, "fifties": 5},
+    },
+    {
+        "slug": "virat-kohli", "full_name": "Virat Kohli", "nationality": "India", "is_overseas": False,
+        "primary_role": "BAT", "sub_role": "opener", "batting_style": "Right-hand bat", "bowling_style": "Right-arm medium",
+        "base_price": 200.0, "lot_set": "Retained Core", "lot_order": 3, "historical_team_code": "RCB",
+        "is_retained_historically": True, "is_opener": True, "expected_value_hint": 1850.0,
+        "stats": {"matches": 15, "batting_innings": 15, "runs": 657, "batting_average": 54.75, "strike_rate": 144.71, "highest_score": "73*", "hundreds": 0, "fifties": 8},
+    },
+    {
+        "slug": "shubman-gill", "full_name": "Shubman Gill", "nationality": "India", "is_overseas": False,
+        "primary_role": "BAT", "sub_role": "opener", "batting_style": "Right-hand bat", "bowling_style": "Right-arm offbreak",
+        "base_price": 200.0, "lot_set": "Retained Core", "lot_order": 4, "historical_team_code": "GT",
+        "is_retained_historically": True, "is_opener": True, "expected_value_hint": 1650.0,
+        "stats": {"matches": 15, "batting_innings": 15, "runs": 650, "batting_average": 50.00, "strike_rate": 155.88, "highest_score": "93*", "hundreds": 0, "fifties": 6},
+    },
+    {
+        "slug": "yashasvi-jaiswal", "full_name": "Yashasvi Jaiswal", "nationality": "India", "is_overseas": False,
+        "primary_role": "BAT", "sub_role": "opener", "batting_style": "Left-hand bat", "bowling_style": "Right-arm legbreak",
+        "base_price": 200.0, "lot_set": "Retained Core", "lot_order": 5, "historical_team_code": "RR",
+        "is_retained_historically": True, "is_opener": True, "expected_value_hint": 1750.0,
+        "stats": {"matches": 14, "batting_innings": 14, "runs": 559, "batting_average": 43.00, "strike_rate": 159.71},
+    },
+    {
+        "slug": "nicholas-pooran", "full_name": "Nicholas Pooran", "nationality": "West Indies", "is_overseas": True,
+        "primary_role": "WK", "sub_role": "finisher", "batting_style": "Left-hand bat", "bowling_style": "Right-arm offbreak",
+        "base_price": 200.0, "lot_set": "Retained Core", "lot_order": 6, "historical_team_code": "LSG",
+        "is_retained_historically": True, "is_finisher": True, "expected_value_hint": 1900.0,
+        "stats": {"matches": 14, "batting_innings": 14, "runs": 524, "batting_average": 43.67, "strike_rate": 196.25},
+    },
+    {
+        "slug": "heinrich-klaasen", "full_name": "Heinrich Klaasen", "nationality": "South Africa", "is_overseas": True,
+        "primary_role": "WK", "sub_role": "finisher", "batting_style": "Right-hand bat", "bowling_style": "Right-arm offbreak",
+        "base_price": 200.0, "lot_set": "Retained Core", "lot_order": 7, "historical_team_code": "SRH",
+        "is_retained_historically": True, "is_finisher": True, "expected_value_hint": 1800.0,
+        "stats": {"matches": 14, "batting_innings": 13, "runs": 487, "batting_average": 44.27, "strike_rate": 172.70, "highest_score": "105"},
+    },
+    {
+        "slug": "abhishek-sharma", "full_name": "Abhishek Sharma", "nationality": "India", "is_overseas": False,
+        "primary_role": "AR", "sub_role": "spin_ar", "batting_style": "Left-hand bat", "bowling_style": "Slow left-arm orthodox",
+        "base_price": 200.0, "lot_set": "Retained Core", "lot_order": 8, "historical_team_code": "SRH",
+        "is_retained_historically": True, "is_opener": True, "expected_value_hint": 1500.0,
+        "stats": {"matches": 14, "batting_innings": 13, "runs": 439, "batting_average": 33.77, "strike_rate": 193.39},
+    },
+    {
+        "slug": "rohit-sharma", "full_name": "Rohit Sharma", "nationality": "India", "is_overseas": False,
+        "primary_role": "BAT", "sub_role": "opener", "batting_style": "Right-hand bat", "bowling_style": "Right-arm offbreak",
+        "base_price": 200.0, "lot_set": "Retained Core", "lot_order": 9, "historical_team_code": "MI",
+        "is_retained_historically": True, "is_opener": True, "expected_value_hint": 1450.0,
+        "stats": {"matches": 15, "batting_innings": 15, "runs": 418, "batting_average": 29.86, "strike_rate": 149.30},
+    },
+    {
+        "slug": "travis-head", "full_name": "Travis Head", "nationality": "Australia", "is_overseas": True,
+        "primary_role": "BAT", "sub_role": "opener", "batting_style": "Left-hand bat", "bowling_style": "Right-arm offbreak",
+        "base_price": 200.0, "lot_set": "Retained Core", "lot_order": 10, "historical_team_code": "SRH",
+        "is_retained_historically": True, "is_opener": True, "expected_value_hint": 1450.0,
+        "stats": {"matches": 13, "runs": 374, "batting_average": 31.20, "strike_rate": 162.60},
+    },
+    {
+        "slug": "hardik-pandya", "full_name": "Hardik Pandya", "nationality": "India", "is_overseas": False,
+        "primary_role": "AR", "sub_role": "pace_ar", "batting_style": "Right-hand bat", "bowling_style": "Right-arm fast-medium",
+        "base_price": 200.0, "lot_set": "Retained Core", "lot_order": 11, "historical_team_code": "MI",
+        "is_retained_historically": True, "is_finisher": True, "death_bowler": True, "expected_value_hint": 1650.0,
+        "stats": {"matches": 15, "batting_innings": 12, "runs": 224, "batting_average": 24.89, "strike_rate": 163.50, "wickets": 14, "economy": 9.77, "best_bowling": "5/36"},
+    },
+    {
+        "slug": "ms-dhoni", "full_name": "MS Dhoni", "nationality": "India", "is_overseas": False,
+        "primary_role": "WK", "sub_role": "finisher", "batting_style": "Right-hand bat", "bowling_style": "Right-arm medium",
+        "base_price": 200.0, "lot_set": "Retained Core", "lot_order": 12, "historical_team_code": "CSK",
+        "is_retained_historically": True, "is_finisher": True, "expected_value_hint": 650.0,
+        "stats": {"matches": 14, "batting_innings": 13, "runs": 196, "batting_average": 24.50, "strike_rate": 135.17, "highest_score": "30*"},
+    },
+    {
+        "slug": "jasprit-bumrah", "full_name": "Jasprit Bumrah", "nationality": "India", "is_overseas": False,
+        "primary_role": "BOWL", "sub_role": "pacer", "batting_style": "Right-hand bat", "bowling_style": "Right-arm fast",
+        "base_price": 200.0, "lot_set": "Retained Core", "lot_order": 13, "historical_team_code": "MI",
+        "is_retained_historically": True, "powerplay_bowler": True, "death_bowler": True, "expected_value_hint": 1900.0,
+        "stats": {"matches": 12, "wickets": 18, "economy": 6.68, "best_bowling": "4/22"},
+    },
+    {
+        "slug": "varun-chakaravarthy", "full_name": "Varun Chakaravarthy", "nationality": "India", "is_overseas": False,
+        "primary_role": "BOWL", "sub_role": "spinner", "batting_style": "Right-hand bat", "bowling_style": "Right-arm legbreak",
+        "base_price": 200.0, "lot_set": "Retained Core", "lot_order": 14, "historical_team_code": "KKR",
+        "is_retained_historically": True, "expected_value_hint": 1350.0,
+        "stats": {"matches": 13, "wickets": 17, "economy": 7.66, "best_bowling": "3/22"},
+    },
+    {
+        "slug": "pat-cummins", "full_name": "Pat Cummins", "nationality": "Australia", "is_overseas": True,
+        "primary_role": "BOWL", "sub_role": "pacer", "batting_style": "Right-hand bat", "bowling_style": "Right-arm fast",
+        "base_price": 200.0, "lot_set": "Retained Core", "lot_order": 15, "historical_team_code": "SRH",
+        "is_retained_historically": True, "powerplay_bowler": True, "death_bowler": True, "expected_value_hint": 1500.0,
+        "stats": {"matches": 14, "wickets": 16, "economy": 9.06, "best_bowling": "3/19"},
+    },
+    {
+        "slug": "kuldeep-yadav", "full_name": "Kuldeep Yadav", "nationality": "India", "is_overseas": False,
+        "primary_role": "BOWL", "sub_role": "spinner", "batting_style": "Left-hand bat", "bowling_style": "Left-arm wrist-spin",
+        "base_price": 200.0, "lot_set": "Retained Core", "lot_order": 16, "historical_team_code": "DC",
+        "is_retained_historically": True, "expected_value_hint": 1350.0,
+        "stats": {"matches": 14, "wickets": 15, "economy": 7.08, "best_bowling": "3/22"},
+    },
+    {
+        "slug": "rashid-khan", "full_name": "Rashid Khan", "nationality": "Afghanistan", "is_overseas": True,
+        "primary_role": "BOWL", "sub_role": "spinner", "batting_style": "Right-hand bat", "bowling_style": "Right-arm legbreak googly",
+        "base_price": 200.0, "lot_set": "Retained Core", "lot_order": 17, "historical_team_code": "GT",
+        "is_retained_historically": True, "death_bowler": True, "expected_value_hint": 1400.0,
+        "stats": {"matches": 15, "wickets": 9, "economy": 9.30, "best_bowling": "2/21"},
+    },
+    # --- MARQUEE AUCTION POOL (INCLUDING RTM COUNTER-BID ELIGIBLE) ---
+    {
+        "slug": "mitchell-marsh", "full_name": "Mitchell Marsh", "nationality": "Australia", "is_overseas": True,
+        "primary_role": "AR", "sub_role": "pace_ar", "batting_style": "Right-hand bat", "bowling_style": "Right-arm medium-fast",
+        "base_price": 200.0, "lot_set": "Marquee All-Rounders", "lot_order": 18, "historical_team_code": "LSG",
+        "previous_team_code": "DC", "rtm_eligible": True, "is_opener": True, "expected_value_hint": 1300.0,
+        "stats": {"matches": 13, "batting_innings": 13, "runs": 627, "batting_average": 48.23, "strike_rate": 163.71, "highest_score": "117", "hundreds": 1, "fifties": 6},
+    },
+    {
+        "slug": "shreyas-iyer", "full_name": "Shreyas Iyer", "nationality": "India", "is_overseas": False,
+        "primary_role": "BAT", "sub_role": "middle_order", "batting_style": "Right-hand bat", "bowling_style": "Right-arm legbreak",
+        "base_price": 200.0, "lot_set": "Marquee Batters", "lot_order": 19, "historical_team_code": "PBKS",
+        "expected_value_hint": 2100.0,
+        "stats": {"matches": 17, "batting_innings": 17, "runs": 604, "batting_average": 50.33, "strike_rate": 175.07, "highest_score": "97"},
+    },
+    {
+        "slug": "kl-rahul", "full_name": "KL Rahul", "nationality": "India", "is_overseas": False,
+        "primary_role": "WK", "sub_role": "opener", "batting_style": "Right-hand bat", "bowling_style": None,
+        "base_price": 200.0, "lot_set": "Marquee WKs", "lot_order": 20, "historical_team_code": "DC",
+        "previous_team_code": "LSG", "rtm_eligible": True, "is_opener": True, "expected_value_hint": 1500.0,
+        "stats": {"matches": 13, "batting_innings": 13, "runs": 539, "batting_average": 53.90, "strike_rate": 149.72, "highest_score": "112"},
+    },
+    {
+        "slug": "jos-buttler", "full_name": "Jos Buttler", "nationality": "England", "is_overseas": True,
+        "primary_role": "WK", "sub_role": "opener", "batting_style": "Right-hand bat", "bowling_style": None,
+        "base_price": 200.0, "lot_set": "Marquee WKs", "lot_order": 21, "historical_team_code": "GT",
+        "is_opener": True, "expected_value_hint": 1600.0,
+        "stats": {"matches": 14, "batting_innings": 13, "runs": 538, "batting_average": 59.78, "strike_rate": 163.03, "highest_score": "97*"},
+    },
+    {
+        "slug": "rishabh-pant", "full_name": "Rishabh Pant", "nationality": "India", "is_overseas": False,
+        "primary_role": "WK", "sub_role": "middle_order", "batting_style": "Left-hand bat", "bowling_style": None,
+        "base_price": 200.0, "lot_set": "Marquee WKs", "lot_order": 22, "historical_team_code": "LSG",
+        "previous_team_code": "DC", "rtm_eligible": True, "is_finisher": True, "expected_value_hint": 2000.0,
+        "stats": {"matches": 14, "batting_innings": 13, "runs": 269, "batting_average": 24.45, "strike_rate": 133.17, "highest_score": "118*"},
+    },
+    {
+        "slug": "prasidh-krishna", "full_name": "Prasidh Krishna", "nationality": "India", "is_overseas": False,
+        "primary_role": "BOWL", "sub_role": "pacer", "batting_style": "Right-hand bat", "bowling_style": "Right-arm fast",
+        "base_price": 200.0, "lot_set": "Marquee Bowlers", "lot_order": 23, "historical_team_code": "GT",
+        "powerplay_bowler": True, "death_bowler": True, "expected_value_hint": 1450.0,
+        "stats": {"matches": 15, "wickets": 25, "economy": 8.27, "bowling_average": 19.52},
+    },
+    {
+        "slug": "noor-ahmad", "full_name": "Noor Ahmad", "nationality": "Afghanistan", "is_overseas": True,
+        "primary_role": "BOWL", "sub_role": "spinner", "batting_style": "Right-hand bat", "bowling_style": "Left-arm wrist-spin",
+        "base_price": 200.0, "lot_set": "Marquee Bowlers", "lot_order": 24, "historical_team_code": "CSK",
+        "previous_team_code": "GT", "rtm_eligible": True, "expected_value_hint": 1350.0,
+        "stats": {"matches": 14, "wickets": 24, "economy": 8.16, "best_bowling": "4/18"},
+    },
+    {
+        "slug": "josh-hazlewood", "full_name": "Josh Hazlewood", "nationality": "Australia", "is_overseas": True,
+        "primary_role": "BOWL", "sub_role": "pacer", "batting_style": "Left-hand bat", "bowling_style": "Right-arm fast-medium",
+        "base_price": 200.0, "lot_set": "Marquee Bowlers", "lot_order": 25, "historical_team_code": "RCB",
+        "powerplay_bowler": True, "death_bowler": True, "expected_value_hint": 1400.0,
+        "stats": {"matches": 12, "wickets": 22, "economy": 8.77, "best_bowling": "4/33"},
+    },
+    {
+        "slug": "trent-boult", "full_name": "Trent Boult", "nationality": "New Zealand", "is_overseas": True,
+        "primary_role": "BOWL", "sub_role": "pacer", "batting_style": "Right-hand bat", "bowling_style": "Left-arm fast-medium",
+        "base_price": 200.0, "lot_set": "Marquee Bowlers", "lot_order": 26, "historical_team_code": "MI",
+        "powerplay_bowler": True, "death_bowler": True, "expected_value_hint": 1350.0,
+        "stats": {"matches": 16, "wickets": 22, "economy": 8.97, "best_bowling": "4/26"},
+    },
+    {
+        "slug": "arshdeep-singh", "full_name": "Arshdeep Singh", "nationality": "India", "is_overseas": False,
+        "primary_role": "BOWL", "sub_role": "pacer", "batting_style": "Left-hand bat", "bowling_style": "Left-arm medium-fast",
+        "base_price": 200.0, "lot_set": "Marquee Bowlers", "lot_order": 27, "historical_team_code": "PBKS",
+        "previous_team_code": "PBKS", "rtm_eligible": True, "powerplay_bowler": True, "death_bowler": True, "expected_value_hint": 1750.0,
+        "stats": {"matches": 17, "wickets": 21, "economy": 8.88, "best_bowling": "3/16"},
+    },
+    {
+        "slug": "krunal-pandya", "full_name": "Krunal Pandya", "nationality": "India", "is_overseas": False,
+        "primary_role": "AR", "sub_role": "spin_ar", "batting_style": "Left-hand bat", "bowling_style": "Slow left-arm orthodox",
+        "base_price": 200.0, "lot_set": "All-Rounders", "lot_order": 28, "historical_team_code": "RCB",
+        "previous_team_code": "LSG", "rtm_eligible": True, "is_finisher": True, "expected_value_hint": 1000.0,
+        "stats": {"matches": 15, "wickets": 17, "economy": 8.24, "best_bowling": "4/45"},
+    },
+    {
+        "slug": "bhuvneshwar-kumar", "full_name": "Bhuvneshwar Kumar", "nationality": "India", "is_overseas": False,
+        "primary_role": "BOWL", "sub_role": "pacer", "batting_style": "Right-hand bat", "bowling_style": "Right-arm medium-fast",
+        "base_price": 200.0, "lot_set": "Bowlers", "lot_order": 29, "historical_team_code": "RCB",
+        "previous_team_code": "SRH", "rtm_eligible": True, "powerplay_bowler": True, "death_bowler": True, "expected_value_hint": 1150.0,
+        "stats": {"matches": 14, "wickets": 17, "economy": 9.29, "best_bowling": "3/33"},
+    },
+    {
+        "slug": "mohammed-siraj", "full_name": "Mohammed Siraj", "nationality": "India", "is_overseas": False,
+        "primary_role": "BOWL", "sub_role": "pacer", "batting_style": "Right-hand bat", "bowling_style": "Right-arm fast",
+        "base_price": 200.0, "lot_set": "Bowlers", "lot_order": 30, "historical_team_code": "GT",
+        "previous_team_code": "RCB", "rtm_eligible": True, "powerplay_bowler": True, "expected_value_hint": 1250.0,
+        "stats": {"matches": 15, "wickets": 16, "economy": 9.25, "best_bowling": "4/17"},
+    },
+    {
+        "slug": "yuzvendra-chahal", "full_name": "Yuzvendra Chahal", "nationality": "India", "is_overseas": False,
+        "primary_role": "BOWL", "sub_role": "spinner", "batting_style": "Right-hand bat", "bowling_style": "Right-arm legbreak googly",
+        "base_price": 200.0, "lot_set": "Bowlers", "lot_order": 31, "historical_team_code": "PBKS",
+        "expected_value_hint": 1450.0,
+        "stats": {"matches": 14, "wickets": 16, "economy": 9.60, "best_bowling": "4/28"},
+    },
+]

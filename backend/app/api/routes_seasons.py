@@ -1,0 +1,165 @@
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from app.db.database import get_db
+from app.db.models import Season, SeasonPlayer
+
+router = APIRouter(prefix="/api/seasons", tags=["seasons"])
+
+
+@router.get("")
+def list_seasons(db: Session = Depends(get_db)):
+    seasons = db.query(Season).order_by(Season.year.asc()).all()
+    out = []
+    for s in seasons:
+        rule = s.rules
+        eligible_count = (
+            db.query(SeasonPlayer)
+            .filter(SeasonPlayer.season_id == s.id, SeasonPlayer.is_auction_eligible == True)  # noqa: E712
+            .count()
+        )
+        out.append(
+            {
+                "id": s.id,
+                "year": s.year,
+                "name": s.name,
+                "is_pre_ipl": s.is_pre_ipl,
+                "auction_format": s.auction_format,
+                "auction_date": s.auction_date,
+                "venue": s.venue,
+                "currency": s.currency,
+                "data_status": s.data_status,
+                "data_notes": s.data_notes,
+                "source_name": s.source_name,
+                "source_url": s.source_url,
+                "champion_note": s.champion_note,
+                "team_count": len(s.season_teams),
+                "player_count": eligible_count,
+                "retentions_count": len(s.retentions),
+                "total_purse": rule.total_purse if rule else 0.0,
+                "rtm_enabled": rule.rtm_enabled if rule else False,
+                "impact_player_enabled": rule.impact_player_enabled if rule else False,
+                "max_overseas_in_squad": rule.max_overseas_in_squad if rule else 0,
+                "min_squad_size": rule.min_squad_size if rule else 0,
+                "max_squad_size": rule.max_squad_size if rule else 0,
+            }
+        )
+    return out
+
+
+@router.get("/{year}")
+def get_season_detail(year: int, db: Session = Depends(get_db)):
+    s = db.query(Season).filter(Season.year == year).first()
+    if not s:
+        raise HTTPException(status_code=404, detail=f"Season {year} not found.")
+    rule = s.rules
+
+    teams = [
+        {
+            "id": st.id,
+            "team_id": st.team_id,
+            "code": st.historical_code,
+            "name": st.historical_name,
+            "home_venue": st.home_venue,
+            "primary_color": st.team.primary_color,
+            "secondary_color": st.team.secondary_color,
+            "rtm_cards_available": st.rtm_cards_available,
+            "starting_purse_override": st.starting_purse_override,
+            "notes": st.notes,
+        }
+        for st in s.season_teams
+    ]
+
+    retentions = [
+        {
+            "id": r.id,
+            "team_code": r.team.code,
+            "team_name": r.team.name,
+            "player_name": r.player.full_name,
+            "role": r.player.primary_role,
+            "is_overseas": r.player.is_overseas,
+            "cost": r.cost,
+            "slot": r.retention_slot,
+            "is_uncapped": r.is_uncapped,
+            "is_draft_pick": r.is_draft_pick,
+            "notes": r.notes,
+        }
+        for r in sorted(s.retentions, key=lambda x: (x.team_id, x.retention_slot))
+    ]
+
+    players = [
+        {
+            "id": sp.id,
+            "player_id": sp.player_id,
+            "full_name": sp.player.full_name,
+            "nationality": sp.player.nationality,
+            "is_overseas": sp.player.is_overseas,
+            "primary_role": sp.player.primary_role,
+            "sub_role": sp.player.sub_role,
+            "base_price": sp.base_price,
+            "lot_set": sp.lot_set,
+            "is_retained_historically": sp.is_retained_historically,
+            "rtm_eligible": sp.rtm_eligible,
+            "previous_team_code": sp.previous_team.code if sp.previous_team else None,
+            "historical_team_code": sp.historical_team_code,
+            "stats_available": bool(sp.stats and sp.stats.stats_available),
+            "stats": (
+                {
+                    "matches": sp.stats.matches,
+                    "runs": sp.stats.runs,
+                    "batting_average": sp.stats.batting_average,
+                    "strike_rate": sp.stats.strike_rate,
+                    "wickets": sp.stats.wickets,
+                    "economy": sp.stats.economy,
+                    "best_bowling": sp.stats.best_bowling,
+                }
+                if (sp.stats and sp.stats.stats_available)
+                else None
+            ),
+            "data_provenance": sp.data_provenance,
+        }
+        for sp in sorted(s.season_players, key=lambda x: (x.lot_order, x.id))
+    ]
+
+    return {
+        "id": s.id,
+        "year": s.year,
+        "name": s.name,
+        "is_pre_ipl": s.is_pre_ipl,
+        "auction_format": s.auction_format,
+        "auction_date": s.auction_date,
+        "venue": s.venue,
+        "currency": s.currency,
+        "data_status": s.data_status,
+        "data_notes": s.data_notes,
+        "source_name": s.source_name,
+        "source_url": s.source_url,
+        "champion_note": s.champion_note,
+        "rules": (
+            {
+                "currency": rule.currency,
+                "total_purse": rule.total_purse,
+                "min_spend_pct": rule.min_spend_pct,
+                "min_squad_size": rule.min_squad_size,
+                "max_squad_size": rule.max_squad_size,
+                "max_overseas_in_squad": rule.max_overseas_in_squad,
+                "max_overseas_in_xi": rule.max_overseas_in_xi,
+                "max_retentions": rule.max_retentions,
+                "max_retentions_plus_rtm": rule.max_retentions_plus_rtm,
+                "rtm_enabled": rule.rtm_enabled,
+                "max_rtm_cards": rule.max_rtm_cards,
+                "rtm_final_counter_bid_allowed": rule.rtm_final_counter_bid_allowed,
+                "impact_player_enabled": rule.impact_player_enabled,
+                "icon_player_rule": rule.icon_player_rule,
+                "retention_slabs": rule.retention_slabs_json or [],
+                "special_notes": rule.special_notes,
+            }
+            if rule
+            else None
+        ),
+        "teams": teams,
+        "retentions": retentions,
+        "players": players,
+    }

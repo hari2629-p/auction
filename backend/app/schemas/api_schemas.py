@@ -1,0 +1,66 @@
+from __future__ import annotations
+
+from typing import Optional
+from pydantic import BaseModel, Field
+
+
+class CreateRoomRequest(BaseModel):
+    season_year: int
+    room_name: str = Field(default="IPL Auction Room", max_length=100)
+    host_name: str = Field(min_length=1, max_length=60)
+    ai_difficulty: str = Field(default="medium")
+    hammer_mode: str = Field(default="auto")
+    bid_timer_seconds: int = Field(default=12, ge=5, le=45)
+    enable_retentions: bool = True
+    enable_rtm: bool = True
+    purse_mode: str = Field(default="historical")
+
+
+class JoinRoomRequest(BaseModel):
+    display_name: str = Field(min_length=1, max_length=60)
+    session_token: Optional[str] = None
+
+
+class SelectTeamRequest(BaseModel):
+    session_token: str
+    auction_team_id: int
+
+
+class ReadyRequest(BaseModel):
+    session_token: str
+    is_ready: bool
+
+
+class UpdateRoomConfigRequest(BaseModel):
+    session_token: str
+    ai_difficulty: Optional[str] = None
+    hammer_mode: Optional[str] = None
+    bid_timer_seconds: Optional[int] = Field(default=None, ge=5, le=45)
+    enable_retentions: Optional[bool] = None
+    enable_rtm: Optional[bool] = None
+    purse_mode: Optional[str] = None
+
+
+class HostActionRequest(BaseModel):
+    session_token: str
+
+
+class BidRequest(BaseModel):
+    session_token: str
+    amount: Optional[float] = None
+
+
+class RtmDecisionRequest(BaseModel):
+    session_token: str
+    exercise: bool
+
+
+class RtmCounterRequest(BaseModel):
+    session_token: str
+    raise_amount: Optional[float] = None
+
+
+class ReweightResultsRequest(BaseModel):
+    performance: float = Field(default=0.65, ge=0.0, le=1.0)
+    balance: float = Field(default=0.25, ge=0.0, le=1.0)
+    depth: float = Field(default=0.10, ge=0.0, le=1.0)

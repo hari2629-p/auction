@@ -1,0 +1,419 @@
+export type Currency = "INR" | "USD";
+
+export interface SeasonSummary {
+  id: number;
+  year: number;
+  name: string;
+  is_pre_ipl: boolean;
+  auction_format: string;
+  auction_date: string | null;
+  venue: string | null;
+  currency: Currency;
+  data_status: "pre_ipl" | "verified_playable" | "metadata_only";
+  data_notes: string | null;
+  source_name: string | null;
+  source_url: string | null;
+  champion_note: string | null;
+  team_count: number;
+  player_count: number;
+  retentions_count: number;
+  total_purse: number;
+  rtm_enabled: boolean;
+  impact_player_enabled: boolean;
+  max_overseas_in_squad: number;
+  min_squad_size: number;
+  max_squad_size: number;
+}
+
+export interface SeasonDetail extends Omit<SeasonSummary, "team_count" | "player_count" | "retentions_count" | "total_purse" | "rtm_enabled" | "impact_player_enabled" | "max_overseas_in_squad" | "min_squad_size" | "max_squad_size"> {
+  rules: {
+    currency: Currency;
+    total_purse: number;
+    min_spend_pct: number;
+    min_squad_size: number;
+    max_squad_size: number;
+    max_overseas_in_squad: number;
+    max_overseas_in_xi: number;
+    max_retentions: number;
+    max_retentions_plus_rtm: number;
+    rtm_enabled: boolean;
+    max_rtm_cards: number;
+    rtm_final_counter_bid_allowed: boolean;
+    impact_player_enabled: boolean;
+    icon_player_rule: boolean;
+    retention_slabs: number[];
+    special_notes: string | null;
+  } | null;
+  teams: Array<{
+    id: number;
+    team_id: number;
+    code: string;
+    name: string;
+    home_venue: string | null;
+    primary_color: string;
+    secondary_color: string;
+    rtm_cards_available: number;
+    notes: string | null;
+  }>;
+  retentions: Array<{
+    id: number;
+    team_code: string;
+    team_name: string;
+    player_name: string;
+    role: string;
+    is_overseas: boolean;
+    cost: number;
+    slot: number;
+    is_uncapped: boolean;
+    is_draft_pick: boolean;
+    notes: string | null;
+  }>;
+  players: Array<{
+    id: number;
+    player_id: number;
+    full_name: string;
+    nationality: string;
+    is_overseas: boolean;
+    primary_role: "BAT" | "BOWL" | "AR" | "WK";
+    sub_role: string | null;
+    base_price: number;
+    lot_set: string;
+    is_retained_historically: boolean;
+    rtm_eligible: boolean;
+    previous_team_code: string | null;
+    historical_team_code: string | null;
+    stats_available: boolean;
+    stats: {
+      matches: number | null;
+      runs: number | null;
+      batting_average: number | null;
+      strike_rate: number | null;
+      wickets: number | null;
+      economy: number | null;
+      best_bowling: string | null;
+    } | null;
+    data_provenance: string;
+  }>;
+}
+
+export interface RoomParticipant {
+  id: number;
+  display_name: string;
+  is_host: boolean;
+  is_ready: boolean;
+  is_connected: boolean;
+  selected_team_id: number | null;
+  selected_team_code: string | null;
+}
+
+export interface SquadPurchase {
+  id: number;
+  season_player_id: number;
+  player_id: number;
+  full_name: string;
+  nationality: string;
+  is_overseas: boolean;
+  primary_role: "BAT" | "BOWL" | "AR" | "WK";
+  sub_role: string | null;
+  is_opener: boolean;
+  is_finisher: boolean;
+  powerplay_bowler: boolean;
+  death_bowler: boolean;
+  price: number;
+  acquisition_type: string;
+  stats_available: boolean;
+}
+
+export interface RoomTeam {
+  id: number;
+  team_id: number;
+  code: string;
+  name: string;
+  primary_color: string;
+  secondary_color: string;
+  accent_color: string;
+  participant_id: number | null;
+  owner_name: string;
+  is_ai: boolean;
+  ai_personality: string;
+  ai_personality_label: string;
+  is_disconnected_ai_takeover: boolean;
+  starting_purse: number;
+  remaining_purse: number;
+  spent: number;
+  rtm_cards_remaining: number;
+  retentions_count: number;
+  squad_count: number;
+  overseas_count: number;
+  roles: Record<string, number>;
+  vacant_slots: number;
+  purchases: SquadPurchase[];
+}
+
+export interface CurrentLot {
+  season_player_id: number;
+  player_id: number;
+  full_name: string;
+  nationality: string;
+  is_overseas: boolean;
+  primary_role: "BAT" | "BOWL" | "AR" | "WK";
+  sub_role: string | null;
+  batting_style: string | null;
+  bowling_style: string | null;
+  photo_url: string | null;
+  lot_set: string;
+  base_price: number;
+  is_opener: boolean;
+  is_finisher: boolean;
+  powerplay_bowler: boolean;
+  death_bowler: boolean;
+  rtm_eligible: boolean;
+  previous_team_code: string | null;
+  next_valid_bid: number;
+  current_bid: number | null;
+  current_bidder_team_id: number | null;
+  rtm_eligible_auction_team_id: number | null;
+  rtm_original_bid: number | null;
+  rtm_counter_bid: number | null;
+  stats?: {
+    matches?: number | null;
+    runs?: number | null;
+    batting_average?: number | null;
+    strike_rate?: number | null;
+    highest_score?: string | null;
+    hundreds?: number | null;
+    fifties?: number | null;
+    wickets?: number | null;
+    economy?: number | null;
+    bowling_average?: number | null;
+    best_bowling?: string | null;
+    stats_available: boolean;
+  };
+}
+
+export interface RoomState {
+  id: number;
+  room_code: string;
+  name: string;
+  status: "lobby" | "retentions" | "live" | "paused" | "completed";
+  season: {
+    id: number;
+    year: number;
+    name: string;
+    auction_format: string;
+    currency: Currency;
+    data_status: string;
+    source_name: string | null;
+  };
+  rules: {
+    currency: Currency;
+    total_purse: number;
+    min_squad_size: number;
+    max_squad_size: number;
+    max_overseas_in_squad: number;
+    max_overseas_in_xi: number;
+    rtm_enabled: boolean;
+    rtm_final_counter_bid_allowed: boolean;
+    impact_player_enabled: boolean;
+    icon_player_rule: boolean;
+    special_notes: string | null;
+  };
+  settings: {
+    ai_difficulty: "easy" | "medium" | "hard";
+    hammer_mode: "auto" | "manual";
+    bid_timer_seconds: number;
+    enable_retentions: boolean;
+    enable_rtm: boolean;
+    purse_mode: "historical" | "scaled";
+    effective_min_squad: number;
+    effective_max_squad: number;
+    weights: { performance: number; balance: number; depth: number };
+  };
+  host_participant_id: number;
+  participants: RoomParticipant[];
+  teams: RoomTeam[];
+  auction: {
+    round_number: number;
+    lot_phase: string;
+    current_lot_index: number;
+    total_lots: number;
+    unsold_count: number;
+    timer_seconds_remaining: number | null;
+    auctioneer_call?: string;
+    current_lot: CurrentLot | null;
+    recent_bids?: Array<{
+      id: number;
+      team_code: string;
+      team_color: string;
+      amount: number;
+      bid_type: string;
+      is_ai: boolean;
+    }>;
+    upcoming_lots?: Array<{
+      season_player_id: number;
+      full_name: string;
+      primary_role: "BAT" | "BOWL" | "AR" | "WK";
+      is_overseas: boolean;
+      base_price: number;
+      rtm_eligible: boolean;
+      previous_team_code: string | null;
+    }>;
+  };
+  events: Array<{
+    ts: string;
+    kind: string;
+    message: string;
+    meta?: Record<string, unknown>;
+  }>;
+  server_time: string;
+}
+
+export interface EvaluatedPlayer {
+  purchase_id: number;
+  season_player_id: number;
+  player_id: number;
+  full_name: string;
+  nationality: string;
+  is_overseas: boolean;
+  role: "BAT" | "BOWL" | "AR" | "WK";
+  sub_role: string | null;
+  price: number;
+  acquisition_type: string;
+  team_code: string;
+  team_name: string;
+  perf_score: number | null;
+  rated: boolean;
+  bat_score: number | null;
+  bowl_score: number | null;
+  stat_note: string;
+  stats: {
+    matches: number | null;
+    runs: number | null;
+    batting_average: number | null;
+    strike_rate: number | null;
+    wickets: number | null;
+    economy: number | null;
+    bowling_average: number | null;
+    best_bowling: string | null;
+    stats_available: boolean;
+  };
+}
+
+export interface EvaluatedTeam {
+  auction_team_id: number;
+  team_id: number;
+  code: string;
+  name: string;
+  primary_color: string;
+  secondary_color: string;
+  is_ai: boolean;
+  ai_personality: string;
+  rank: number;
+  is_champion: boolean;
+  total_score: number;
+  performance_score: number;
+  balance_score: number;
+  depth_score: number;
+  total_spent: number;
+  remaining_purse: number;
+  squad_size: number;
+  rated_players_count: number;
+  playing_xi: EvaluatedPlayer[];
+  impact_sub: EvaluatedPlayer | null;
+  squad: EvaluatedPlayer[];
+  balance_breakdown: Record<string, number>;
+  weaknesses: string[];
+  overseas_in_xi: number;
+  overseas_in_squad: number;
+  bowling_options_in_xi: number;
+}
+
+export interface AuctionResultsPayload {
+  room_code: string;
+  season_year: number;
+  season_name: string;
+  currency: Currency;
+  weights: { performance: number; balance: number; depth: number };
+  champion: EvaluatedTeam | null;
+  rankings: EvaluatedTeam[];
+  awards: {
+    best_batter: EvaluatedPlayer | null;
+    best_bowler: EvaluatedPlayer | null;
+    best_all_rounder: EvaluatedPlayer | null;
+    most_expensive: EvaluatedPlayer | null;
+    best_value: EvaluatedPlayer | null;
+    biggest_mistake: EvaluatedPlayer | null;
+    best_ai_strategy: {
+      team_code: string;
+      team_name: string;
+      ai_personality: string;
+      total_score: number;
+    } | null;
+  };
+  distinctions: {
+    best_auction_squad: string | null;
+    best_auction_squad_name: string | null;
+    best_projected_xi: string | null;
+    best_projected_xi_name: string | null;
+    best_historical_stats: string | null;
+    best_historical_stats_name: string | null;
+    disclaimer: string;
+  };
+}
+
+export interface RoomSummary {
+  room_code: string;
+  name: string;
+  season_year: number;
+  season_name: string;
+  status: string;
+  participant_count: number;
+  team_count: number;
+  ai_difficulty: string;
+  created_at: string;
+}
+
+export interface HistoryEntry {
+  room_code: string;
+  name: string;
+  season_year: number;
+  season_name: string;
+  currency: Currency;
+  participant_count: number;
+  team_count: number;
+  ai_difficulty: string;
+  completed_at: string | null;
+  champion: {
+    code: string;
+    name: string;
+    total_score: number;
+    total_spent: number;
+    is_ai: boolean;
+  } | null;
+}
+
+export interface LotBoardItem {
+  season_player_id: number;
+  full_name: string;
+  nationality: string;
+  is_overseas: boolean;
+  primary_role: "BAT" | "BOWL" | "AR" | "WK";
+  lot_set: string;
+  base_price: number;
+  rtm_eligible: boolean;
+  previous_team_code: string | null;
+  status: "retained" | "draft" | "sold" | "active" | "unsold" | "upcoming";
+  sold_to: string | null;
+  sold_price: number | null;
+}
+
+export type AppScreen =
+  | "landing"
+  | "seasons"
+  | "lobby_browser"
+  | "lobby"
+  | "retentions"
+  | "auction"
+  | "squad"
+  | "results"
+  | "history";
