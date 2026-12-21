@@ -34,7 +34,9 @@ from app.services.ai_engine import (
 )
 from app.services.auction_engine import (
     advance_to_next_lot,
+    all_humans_skipped,
     append_event,
+    check_skip_vote_timeout,
     close_current_lot,
     place_bid,
     resolve_rtm_counter,
@@ -327,10 +329,16 @@ class RoomConnectionManager:
                 db = SessionLocal()
                 try:
                     room = db.query(AuctionRoom).filter(AuctionRoom.room_code == room_code).first()
-                    if not room or room.status in ("lobby", "completed"):
+                    if not room or room.status == "completed":
                         break
-                    if room.status == "paused":
-                        continue
+                    if check_skip_vote_timeout(db, room):
+                        db.refresh(room)
+                        state_to_broadcast = serialize_room_state(db, room)
+                    if room.status in ("lobby", "paused"):
+                        if state_to_broadcast:
+                            pass
+                        else:
+                            continue
 
                     now_dt = datetime.now(timezone.utc)
                     now_mono = asyncio.get_running_loop().time()
@@ -343,6 +351,7 @@ class RoomConnectionManager:
 
                     if room.lot_phase == "bidding":
                         sp = db.query(SeasonPlayer).filter(SeasonPlayer.id == room.current_season_player_id).first()
+                        humans_done = all_humans_skipped(db, room)
                         if sp and end_dt and now_dt >= end_dt:
                             if room.hammer_mode == "auto":
                                 close_current_lot(db, room)
@@ -356,7 +365,17 @@ class RoomConnectionManager:
                                 ok, _, _ = place_bid(db, room, ai_team, amount, is_ai=True)
                                 if ok:
                                     changed = True
-                            self._next_ai_action_at[room_code] = now_mono + random.uniform(1.1, 2.0)
+                                self._next_ai_action_at[room_code] = now_mono + (
+                                    0.45 if humans_done else random.uniform(1.1, 2.0)
+                                )
+                            else:
+                                if humans_done and room.hammer_mode == "auto":
+                                    # All humans skipped and no AI wants to bid further -> close lot immediately
+                                    close_current_lot(db, room)
+                                    self._next_ai_action_at[room_code] = now_mono + 1.0
+                                    changed = True
+                                else:
+                                    self._next_ai_action_at[room_code] = now_mono + random.uniform(1.1, 2.0)
 
                     elif room.lot_phase == "rtm_pending":
                         sp = db.query(SeasonPlayer).filter(SeasonPlayer.id == room.current_season_player_id).first()

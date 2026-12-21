@@ -2,16 +2,19 @@ import type {
   AuctionResultsPayload,
   HistoryEntry,
   LotBoardItem,
+  RoomLineupsResponse,
   RoomState,
   RoomSummary,
   SeasonDetail,
   SeasonSummary,
+  TournamentSimulationPayload,
 } from "./types";
 
-const api_base = "";
+const api_base = "https://nah.sreedevss.in";
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
+  const fullUrl = url.startsWith("http") ? url : `${api_base}${url}`;
+  const res = await fetch(fullUrl, {
     headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
     ...init,
   });
@@ -89,6 +92,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ session_token, amount }),
     }),
+  skipPlayer: (code: string, session_token: string) =>
+    req<RoomState>(`/api/rooms/${encodeURIComponent(code)}/skip`, {
+      method: "POST",
+      body: JSON.stringify({ session_token }),
+    }),
   rtmDecision: (code: string, session_token: string, exercise: boolean) =>
     req<RoomState>(`/api/rooms/${encodeURIComponent(code)}/rtm`, {
       method: "POST",
@@ -127,6 +135,44 @@ export const api = {
   },
   getRoomLots: (code: string) => req<LotBoardItem[]>(`/api/rooms/${encodeURIComponent(code)}/lots`),
   getHistory: () => req<HistoryEntry[]>("/api/history"),
+  initiateSkipEntireAuction: (code: string, session_token: string) =>
+    req<RoomState>(`/api/rooms/${encodeURIComponent(code)}/skip-auction/initiate`, {
+      method: "POST",
+      body: JSON.stringify({ session_token }),
+    }),
+  voteSkipEntireAuction: (code: string, session_token: string, agree: boolean) =>
+    req<RoomState>(`/api/rooms/${encodeURIComponent(code)}/skip-auction/vote`, {
+      method: "POST",
+      body: JSON.stringify({ session_token, agree }),
+    }),
+  getLineups: (code: string) => req<RoomLineupsResponse>(`/api/rooms/${encodeURIComponent(code)}/lineups`),
+  autoLineup: (code: string, session_token: string, auction_team_id: number, strategy?: string) =>
+    req<{ lineup: any; room_lineups: RoomLineupsResponse }>(
+      `/api/rooms/${encodeURIComponent(code)}/lineups/auto`,
+      { method: "POST", body: JSON.stringify({ session_token, auction_team_id, strategy }) }
+    ),
+  submitLineup: (
+    code: string,
+    payload: {
+      session_token: string;
+      auction_team_id: number;
+      player_ids: number[];
+      captain_id: number;
+      vice_captain_id: number;
+      wicketkeeper_id?: number;
+      primary_bowlers?: number[];
+      secondary_bowlers?: number[];
+    }
+  ) =>
+    req<{ lineup: any; room_lineups: RoomLineupsResponse }>(
+      `/api/rooms/${encodeURIComponent(code)}/lineups/submit`,
+      { method: "POST", body: JSON.stringify(payload) }
+    ),
+  simulateTournament: (code: string, num_simulations = 30, seed?: string) =>
+    req<TournamentSimulationPayload>(
+      `/api/rooms/${encodeURIComponent(code)}/simulate-tournament`,
+      { method: "POST", body: JSON.stringify({ num_simulations, seed }) }
+    ),
 };
 
 export function roomWsUrl(roomCode: string, sessionToken: string): string {

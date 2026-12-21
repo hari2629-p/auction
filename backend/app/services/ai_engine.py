@@ -240,3 +240,122 @@ def ai_rtm_counter_bid_amount(
     if next_bid <= max_val * 0.96 and winning_team.remaining_purse >= next_bid:
         return next_bid
     return None
+
+
+def complete_all_squads_by_ai(
+    db: Session,
+    room: AuctionRoom,
+    rule: AuctionRule,
+    eligible_players: list[SeasonPlayer],
+    apply_rtm_fn,
+    record_purchase_fn,
+) -> dict:
+    """Complete all franchises' squads using AI valuation, role needs, purse reserves,
+    overseas limits, and season-specific RTM rules. Returns progress summary.
+    """
+    teams = sorted(db.query(AuctionTeam).filter(AuctionTeam.room_id == room.id).all(), key=lambda t: t.id)
+    min_base = get_min_player_base_price(rule.currency)
+    added_by_team: dict[str, int] = {t.historical_code: 0 for t in teams}
+    total_added = 0
+
+    # Two passes: Pass 1 = normal valuation-driven AI competition; Pass 2 = fill remaining min-squad gaps at base price
+    for pass_num in (1, 2):
+        for sp in eligible_players:
+            from app.db.models import AuctionPurchase
+            already = (
+                db.query(AuctionPurchase)
+                .filter(AuctionPurchase.room_id == room.id, AuctionPurchase.season_player_id == sp.id)
+                .first()
+            )
+            if already:
+                continue
+
+            best_team: Optional[AuctionTeam] = None
+            best_val = 0.0
+            second_val = float(sp.base_price)
+
+            for team in teams:
+                counts = get_team_squad_counts(db, room.id, team.id)
+                if counts["total"] >= room.effective_max_squad:
+                    continue
+                if sp.player.is_overseas and counts["overseas"] >= rule.max_overseas_in_squad:
+                    continue
+                reserve = min_reserve_needed(counts["total"], room.effective_min_squad, min_base)
+                max_affordable = team.remaining_purse - (reserve if counts["total"] < room.effective_min_squad else 0.0)
+                if max_affordable + 1e-6 < sp.base_price:
+                    continue
+
+                if pass_num == 1:
+                    val = compute_ai_valuation(db, room, rule, team, sp)
+                    # Boost priority slightly if team is far below min squad size
+                    if counts["total"] < room.effective_min_squad:
+                        val = max(val, sp.base_price * 1.15)
+                    capped_val = min(val, max_affordable)
+                    if capped_val >= sp.base_price and capped_val > best_val:
+                        second_val = max(sp.base_price, best_val)
+                        best_val = capped_val
+                        best_team = team
+                else:
+                    # Pass 2 only fills teams still below effective_min_squad with suitable affordable players
+                    if counts["total"] >= room.effective_min_squad:
+                        continue
+                    role_cnt = counts["roles"].get(sp.player.primary_role, 0)
+                    need_score = (10.0 - role_cnt) + (max_affordable / max(1.0, team.starting_purse))
+                    if need_score > best_val:
+                        best_val = need_score
+                        best_team = team
+
+            if not best_team:
+                continue
+
+            if pass_num == 1:
+                # Simulated clearing price between base_price and second-highest valuation
+                clearing_price = round(min(best_val, max(sp.base_price, second_val)), 2)
+            else:
+                clearing_price = round(sp.base_price, 2)
+
+            # Check RTM eligibility if season & room permit
+            winner_team = best_team
+            acq_type = "ai_auto"
+            rtm_claimer = None
+            if room.enable_rtm and rule.rtm_enabled and sp.rtm_eligible and sp.previous_team_id:
+                rtm_cand = apply_rtm_fn(db, room, rule, sp, best_team, clearing_price)
+                if rtm_cand and ai_should_exercise_rtm(db, room, rule, rtm_cand, sp, clearing_price):
+                    rtm_cand.rtm_cards_remaining = max(0, rtm_cand.rtm_cards_remaining - 1)
+                    winner_team = rtm_cand
+                    acq_type = "rtm"
+                    rtm_claimer = rtm_cand
+
+            record_purchase_fn(
+                db=db,
+                room=room,
+                sp=sp,
+                winner=winner_team,
+                price=clearing_price,
+                acquisition_type=acq_type,
+                highest_bidder=best_team,
+                rtm_claimer=rtm_claimer,
+            )
+            added_by_team[winner_team.historical_code] = added_by_team.get(winner_team.historical_code, 0) + 1
+            total_added += 1
+
+    completed_teams = []
+    for t in teams:
+        c = get_team_squad_counts(db, room.id, t.id)
+        completed_teams.append(
+            {
+                "code": t.historical_code,
+                "added": added_by_team.get(t.historical_code, 0),
+                "squad_size": c["total"],
+                "overseas_count": c["overseas"],
+                "remaining_purse": round(t.remaining_purse, 2),
+            }
+        )
+
+    return {
+        "active": False,
+        "completed": True,
+        "total_added": total_added,
+        "total_teams": len(teams),
+        "completed_teams": completed_teams,
+    }

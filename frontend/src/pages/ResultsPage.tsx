@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Award, Bot, Info, Sliders, Trophy, Users } from "lucide-react";
+import { Award, Bot, ClipboardList, Info, Play, Sliders, Trophy, Users } from "lucide-react";
 import {
   BarChart,
   Bar,
@@ -13,20 +13,24 @@ import {
 } from "recharts";
 import { api } from "../api";
 import { formatBreakdownLabel, formatMoney, roleBadgeClass } from "../lib/format";
-import type { AuctionResultsPayload, EvaluatedTeam } from "../types";
+import type { AuctionResultsPayload, EvaluatedTeam, TournamentSimulationPayload } from "../types";
 
 interface ResultsPageProps {
   roomCode: string;
+  onOpenLineup?: () => void;
 }
 
-export const ResultsPage: React.FC<ResultsPageProps> = ({ roomCode }) => {
+export const ResultsPage: React.FC<ResultsPageProps> = ({ roomCode, onOpenLineup }) => {
   const [results, setResults] = useState<AuctionResultsPayload | null>(null);
   const [selectedTeamCode, setSelectedTeamCode] = useState<string | null>(null);
   const [inspectTab, setInspectTab] = useState<"xi" | "squad">("xi");
+  const [selectedScenarioId, setSelectedScenarioId] = useState<string>("average");
   const [wPerf, setWPerf] = useState(50);
   const [wBal, setWBal] = useState(30);
   const [wDep, setWDep] = useState(20);
   const [loading, setLoading] = useState(true);
+  const [tourney, setTourney] = useState<TournamentSimulationPayload | null>(null);
+  const [simBusy, setSimBusy] = useState(false);
 
   const load = (weights?: { performance: number; balance: number; depth: number }) => {
     setLoading(true);
@@ -50,6 +54,16 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({ roomCode }) => {
   const applyWeights = () => {
     const sum = Math.max(1, wPerf + wBal + wDep);
     load({ performance: wPerf / sum, balance: wBal / sum, depth: wDep / sum });
+  };
+
+  const runTournamentSim = async () => {
+    setSimBusy(true);
+    try {
+      const res = await api.simulateTournament(roomCode, 30);
+      setTourney(res);
+    } finally {
+      setSimBusy(false);
+    }
   };
 
   if (loading && !results) {
@@ -144,9 +158,21 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({ roomCode }) => {
               <strong className="text-emerald-300">{results.distinctions.best_historical_stats_name}</strong>
             </div>
           </div>
-          <div className="mt-2 flex items-start gap-1.5 text-[11px] text-slate-400">
-            <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400/80" />
-            <span>{results.distinctions.disclaimer}</span>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-1.5 text-[11px] text-slate-400">
+              <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400/80" />
+              <span>{results.distinctions.disclaimer}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              {onOpenLineup && (
+                <button onClick={onOpenLineup} className="secondary-btn text-xs px-3.5 py-2 flex items-center gap-1.5 border-sky-500/40 text-sky-300">
+                  <ClipboardList className="w-3.5 h-3.5" /> Manage Playing XI
+                </button>
+              )}
+              <button disabled={simBusy} onClick={runTournamentSim} className="gold-btn text-xs px-4 py-2 flex items-center gap-1.5">
+                <Play className="w-3.5 h-3.5 fill-current" /> {simBusy ? "Simulating…" : "Simulate Tournament (30x)"}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -440,6 +466,14 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({ roomCode }) => {
                   </div>
                 ))}
               </div>
+              {inspected.strengths && inspected.strengths.length > 0 && (
+                <div className="pt-2 space-y-1">
+                  <div className="text-[11px] font-semibold text-emerald-300 uppercase">Strengths</div>
+                  {inspected.strengths.map((s) => (
+                    <div key={s} className="text-[11px] text-slate-300">• {s}</div>
+                  ))}
+                </div>
+              )}
               {inspected.weaknesses.length > 0 && (
                 <div className="pt-2 space-y-1">
                   <div className="text-[11px] font-semibold text-amber-300 uppercase">Weaknesses</div>
@@ -449,6 +483,267 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({ roomCode }) => {
                 </div>
               )}
             </div>
+          </div>
+
+          {/* Comprehensive Franchise Season Report */}
+          {inspected.season_report && (
+            <div className="pt-5 border-t border-slate-800 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-semibold uppercase tracking-widest text-amber-400">
+                  Franchise Season Report — {inspected.name}
+                </div>
+                <div className="flex items-center gap-2 text-[11px]">
+                  <span className="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                    Auction Efficiency: <strong>{inspected.season_report.auction_performance.auction_efficiency_score}</strong>
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                    Retained Core: <strong>{inspected.season_report.auction_performance.retained_core_score}</strong>
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5 space-y-1.5">
+                  <div className="font-semibold text-amber-300 uppercase text-[10px] tracking-wider">1. Team Overview</div>
+                  <div>Squad Size: <strong className="text-white">{inspected.season_report.team_overview.squad_size}</strong></div>
+                  <div>Retained: <strong className="text-white">{inspected.season_report.team_overview.retained_count}</strong> · Auction: <strong className="text-white">{inspected.season_report.team_overview.auction_purchases_count}</strong> · RTM: <strong className="text-cyan-300">{inspected.season_report.team_overview.rtm_purchases_count}</strong></div>
+                  <div>Spent: <strong className="text-white">{formatMoney(inspected.season_report.team_overview.total_spent, results.currency)}</strong> · Left: <strong className="text-amber-300">{formatMoney(inspected.season_report.team_overview.remaining_purse, results.currency)}</strong></div>
+                  <div className="text-slate-400">
+                    Roles: BAT {inspected.season_report.team_overview.role_distribution.BAT || 0} · BOWL {inspected.season_report.team_overview.role_distribution.BOWL || 0} · AR {inspected.season_report.team_overview.role_distribution.AR || 0} · WK {inspected.season_report.team_overview.role_distribution.WK || 0}
+                  </div>
+                </div>
+
+                <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5 space-y-1.5">
+                  <div className="font-semibold text-sky-300 uppercase text-[10px] tracking-wider">2. Team Composition</div>
+                  <div>Strongest: <strong className="text-emerald-300">{inspected.season_report.team_composition.strongest_department}</strong></div>
+                  <div>Weakest: <strong className="text-amber-300">{inspected.season_report.team_composition.weakest_department}</strong></div>
+                  <div>Bench Depth: <strong className="text-white">{inspected.season_report.team_composition.bench_strength} players</strong></div>
+                  <div className="text-slate-400">
+                    AR: {inspected.season_report.team_composition.all_rounder_coverage} · WK: {inspected.season_report.team_composition.wicketkeeper_options}
+                  </div>
+                </div>
+
+                <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5 space-y-1.5">
+                  <div className="font-semibold text-emerald-300 uppercase text-[10px] tracking-wider">3. Auction Performance</div>
+                  <div>Best Buy: <strong className="text-white">{inspected.season_report.auction_performance.best_buy?.full_name || "—"}</strong></div>
+                  <div>Best Value: <strong className="text-emerald-300">{inspected.season_report.auction_performance.most_valuable_purchase?.full_name || "—"}</strong></div>
+                  <div>Best RTM: <strong className="text-cyan-300">{inspected.season_report.auction_performance.best_rtm_decision?.full_name || "None"}</strong></div>
+                  <div>Overpriced: <strong className="text-rose-300">{inspected.season_report.auction_performance.overpriced_purchase?.full_name || "—"}</strong></div>
+                  <div className="text-[11px] text-slate-400">{inspected.season_report.auction_performance.most_important_improvement}</div>
+                </div>
+
+                <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5 space-y-1.5">
+                  <div className="font-semibold text-purple-300 uppercase text-[10px] tracking-wider">4. Season Performance</div>
+                  {inspected.season_report.season_performance.actual_historical.available ? (
+                    <div className="text-[11px] bg-slate-900/90 border border-slate-700 rounded p-1.5 space-y-0.5">
+                      <div className="text-[9px] uppercase text-amber-400 font-bold">Actual IPL {results.season_year} Record</div>
+                      <div>Pos #{inspected.season_report.season_performance.actual_historical.pos} ({inspected.season_report.season_performance.actual_historical.finish})</div>
+                      <div>{inspected.season_report.season_performance.actual_historical.won}W-{inspected.season_report.season_performance.actual_historical.lost}L · {inspected.season_report.season_performance.actual_historical.points} pts</div>
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-slate-500">Actual record unavailable</div>
+                  )}
+                  <div className="text-[10px] uppercase text-indigo-300 font-bold pt-1">Simulated Drafted Squad</div>
+                  <div>Top Scorer: <strong className="text-white">{inspected.season_report.season_performance.simulated_squad_projection.top_run_scorer?.full_name || "—"}</strong></div>
+                  <div>Top Wickets: <strong className="text-white">{inspected.season_report.season_performance.simulated_squad_projection.top_wicket_taker?.full_name || "—"}</strong></div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Multi-Scenario Simulation Analysis */}
+      {results.scenario_analysis && (
+        <div className="broadcast-panel p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold uppercase tracking-widest text-indigo-400">
+                Controlled Scenario Simulations (Simulated Projections)
+              </div>
+              <h3 className="font-display font-bold text-2xl text-white">How Rankings Shift Across Conditions</h3>
+            </div>
+            <span className="text-[11px] font-mono text-slate-400 bg-slate-900 border border-slate-800 px-2.5 py-1 rounded">
+              Seed: {results.scenario_analysis.seed}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {results.scenario_analysis.scenarios.map((s) => (
+              <button
+                key={s.id}
+                onClick={() => setSelectedScenarioId(s.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                  selectedScenarioId === s.id
+                    ? "bg-indigo-500 text-white border-indigo-400"
+                    : "bg-slate-900 text-slate-300 border-slate-700 hover:border-indigo-400/50"
+                }`}
+              >
+                {s.name}
+              </button>
+            ))}
+          </div>
+
+          {(() => {
+            const activeScen =
+              results.scenario_analysis?.scenarios.find((s) => s.id === selectedScenarioId) ||
+              results.scenario_analysis?.scenarios[0];
+            if (!activeScen) return null;
+            return (
+              <div className="space-y-3">
+                <p className="text-xs text-slate-300">
+                  {activeScen.description} · Projected Winner:{" "}
+                  <strong className="text-amber-300">{activeScen.projected_winner}</strong>
+                </p>
+                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  {activeScen.rankings.map((r) => (
+                    <div key={r.code} className="bg-slate-950/70 border border-slate-800 rounded-lg p-3 flex items-center justify-between text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="font-display-num font-bold text-base text-slate-400">#{r.rank}</span>
+                        <span className="w-2 h-5 rounded-sm" style={{ backgroundColor: r.primary_color }} />
+                        <span className="font-semibold text-white">{r.code}</span>
+                      </div>
+                      <div className="text-right">
+                        <div className="font-mono font-bold text-amber-300">{r.score}</div>
+                        <div className={`text-[10px] ${r.delta_vs_baseline > 0 ? "text-emerald-400" : r.delta_vs_baseline < 0 ? "text-rose-400" : "text-slate-500"}`}>
+                          {r.delta_vs_baseline > 0 ? `▲ +${r.delta_vs_baseline}` : r.delta_vs_baseline < 0 ? `▼ ${r.delta_vs_baseline}` : "—"}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* Simulated IPL Tournament Winner & Monte Carlo Projections */}
+      {tourney && (
+        <div className="broadcast-panel p-6 space-y-5 border-t-4 border-emerald-400">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-semibold uppercase tracking-widest text-emerald-400">
+                Simulated IPL {tourney.season_year} Tournament ({tourney.simulations_count} Runs)
+              </div>
+              <h3 className="font-display font-extrabold text-3xl text-white">
+                Projected Champion: <span className="text-amber-300">{tourney.projected_champion}</span>
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">{tourney.disclaimer}</p>
+            </div>
+            <div className="text-right text-xs font-mono text-slate-400 space-y-1">
+              <div>Seed: {tourney.seed}</div>
+              <div>Most Consistent: <strong className="text-emerald-300">{tourney.most_consistent_franchise}</strong> · Surprise: <strong className="text-sky-300">{tourney.biggest_surprise_franchise}</strong></div>
+            </div>
+          </div>
+
+          {/* Monte Carlo Probabilities Table */}
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-slate-400 uppercase tracking-wider border-b border-slate-800">
+                  <th className="py-2 pr-3">Franchise</th>
+                  <th className="py-2 pr-2 text-right">Win %</th>
+                  <th className="py-2 pr-2 text-right">Playoff %</th>
+                  <th className="py-2 pr-2 text-right">Exp Pos</th>
+                  <th className="py-2 pr-2 text-right">Avg Pts</th>
+                  <th className="py-2 pr-2 text-right">Exp W-L</th>
+                  <th className="py-2 pr-2 text-right">Best / Worst</th>
+                  <th className="py-2 text-right">XI Rating (vs Auto)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {tourney.probabilities.map((p) => (
+                  <tr key={p.code}>
+                    <td className="py-2 pr-3 font-semibold text-white">
+                      {p.code} <span className="text-[10px] text-slate-400">({p.is_auto_xi ? "Auto XI" : "Manual XI"})</span>
+                    </td>
+                    <td className="py-2 pr-2 text-right font-bold text-amber-300">{p.win_probability}%</td>
+                    <td className="py-2 pr-2 text-right text-emerald-300">{p.playoff_probability}%</td>
+                    <td className="py-2 pr-2 text-right text-slate-200">{p.expected_position}</td>
+                    <td className="py-2 pr-2 text-right text-slate-200">{p.avg_points}</td>
+                    <td className="py-2 pr-2 text-right text-slate-300">{p.expected_wins}-{p.expected_losses}</td>
+                    <td className="py-2 pr-2 text-right text-slate-400">#{p.best_finish} / #{p.worst_finish}</td>
+                    <td className="py-2 text-right font-mono text-sky-300">
+                      {p.xi_overall_rating} ({p.xi_delta_vs_auto >= 0 ? `+${p.xi_delta_vs_auto}` : p.xi_delta_vs_auto})
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Featured Playoffs & Sample Match Scorecards */}
+          {tourney.playoffs.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-xs font-semibold uppercase tracking-wider text-amber-400">Featured Simulation Playoffs</div>
+              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+                {tourney.playoffs.map((m, i) => (
+                  <div key={i} className="bg-slate-950/70 border border-slate-800 rounded-lg p-3 space-y-1">
+                    <div className="text-[10px] uppercase font-bold text-indigo-300">{m.stage} ({m.pitch} pitch)</div>
+                    <div className="font-semibold text-white">{m.home_code} {m.home_score} vs {m.away_code} {m.away_score}</div>
+                    <div className="text-emerald-300">{m.winner_code} won by {m.margin}</div>
+                    <div className="text-[10px] text-slate-400">POTM: {m.player_of_the_match}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Lineup Impact Summary */}
+          <div className="bg-slate-950/60 border border-slate-800 rounded-lg p-3 text-xs flex flex-wrap gap-x-6 gap-y-1 text-slate-300">
+            <span>Best XI Lineup: <strong className="text-amber-300">{tourney.lineup_impact.best_performing_lineup}</strong></span>
+            <span>Most Effective Batting: <strong className="text-sky-300">{tourney.lineup_impact.most_effective_batting}</strong></span>
+            <span>Most Effective Bowling: <strong className="text-emerald-300">{tourney.lineup_impact.most_effective_bowling}</strong></span>
+          </div>
+        </div>
+      )}
+
+      {/* Actual Historical Standings (clearly separated from simulated results) */}
+      {results.actual_season_standings && (
+        <div className="broadcast-panel p-6 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold uppercase tracking-widest text-amber-400">
+                Actual Historical IPL {results.season_year} Standings (Real-World Record)
+              </div>
+              <p className="text-xs text-slate-400">
+                Verified real-world tournament results — kept strictly separate from your simulated auction rankings above.
+              </p>
+            </div>
+            <span className="text-xs text-emerald-300 font-semibold">
+              Real Champion: {results.actual_season_standings.champion}
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-slate-400 uppercase tracking-wider border-b border-slate-800">
+                  <th className="py-2 pr-2">Pos</th>
+                  <th className="py-2 pr-3">Team</th>
+                  <th className="py-2 pr-2 text-right">P</th>
+                  <th className="py-2 pr-2 text-right">W</th>
+                  <th className="py-2 pr-2 text-right">L</th>
+                  <th className="py-2 pr-2 text-right">Pts</th>
+                  <th className="py-2 pr-2 text-right">NRR</th>
+                  <th className="py-2 text-right">Finish</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {results.actual_season_standings.standings.map((row) => (
+                  <tr key={row.code}>
+                    <td className="py-2 pr-2 font-bold text-slate-300">{row.pos}</td>
+                    <td className="py-2 pr-3 font-semibold text-white">{row.code}</td>
+                    <td className="py-2 pr-2 text-right text-slate-300">{row.played}</td>
+                    <td className="py-2 pr-2 text-right text-emerald-300">{row.won}</td>
+                    <td className="py-2 pr-2 text-right text-rose-300">{row.lost}</td>
+                    <td className="py-2 pr-2 text-right font-bold text-amber-300">{row.points}</td>
+                    <td className="py-2 pr-2 text-right font-mono text-slate-300">{row.nrr}</td>
+                    <td className="py-2 text-right text-slate-300">{row.finish}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}

@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { AlertTriangle, CheckCircle2, Shield } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Compass, Shield, TrendingUp } from "lucide-react";
 import {
   BarChart,
   Bar,
@@ -8,6 +8,11 @@ import {
   Tooltip,
   ResponsiveContainer,
   Cell,
+  RadarChart,
+  PolarGrid,
+  PolarAngleAxis,
+  PolarRadiusAxis,
+  Radar,
 } from "recharts";
 import { formatMoney, roleBadgeClass } from "../lib/format";
 import type { RoomState } from "../types";
@@ -26,6 +31,7 @@ export const SquadPage: React.FC<SquadPageProps> = ({ room, participantId }) => 
   if (!team) return null;
 
   const openers = team.purchases.filter((p) => p.is_opener).length;
+  const middleOrder = team.purchases.filter((p) => (p.primary_role === "BAT" || p.primary_role === "WK") && !p.is_opener).length;
   const finishers = team.purchases.filter((p) => p.is_finisher).length;
   const ppBowlers = team.purchases.filter((p) => p.powerplay_bowler).length;
   const deathBowlers = team.purchases.filter((p) => p.death_bowler).length;
@@ -33,17 +39,99 @@ export const SquadPage: React.FC<SquadPageProps> = ({ room, participantId }) => 
   const wks = team.roles.WK || 0;
   const ars = team.roles.AR || 0;
   const bowlers = team.roles.BOWL || 0;
+  const batters = team.roles.BAT || 0;
+  const domesticCount = team.squad_count - team.overseas_count;
+  const remainingOsSlots = Math.max(0, room.rules.max_overseas_in_squad - team.overseas_count);
+  const minTarget = room.settings.effective_min_squad || 15;
+  const remainingNeededForMin = Math.max(0, minTarget - team.squad_count);
+  const minBase = room.rules.currency === "USD" ? 75 : 30;
+  const recommendedReserve = remainingNeededForMin * minBase;
+  const spendPct = team.starting_purse > 0 ? Math.min(100, Math.round((team.spent / team.starting_purse) * 100)) : 0;
+  const completenessPct = Math.min(100, Math.round((team.squad_count / minTarget) * 100));
+  const benchStrength = Math.max(0, team.squad_count - 11);
 
   const weaknesses: string[] = [];
-  if (openers < 2) weaknesses.push("Insufficient opening batters (< 2).");
-  if (wks < 1) weaknesses.push("Missing specialist wicketkeeper.");
-  if (finishers < 1) weaknesses.push("Lack of finishing ability.");
-  if (bowlers + ars < 5) weaknesses.push("Insufficient bowling options (< 5 bowlers/ARs).");
-  if (ppBowlers < 1) weaknesses.push("Lack of powerplay bowling specialist.");
-  if (deathBowlers < 1) weaknesses.push("Lack of death-over specialist.");
-  if (spinners < 1) weaknesses.push("Missing front-line spinner / spin all-rounder.");
-  if (ars < 1) weaknesses.push("Insufficient all-rounders for balance.");
-  if (team.overseas_count > room.rules.max_overseas_in_squad) weaknesses.push("Too many overseas players.");
+  const strengths: string[] = [];
+  const recommendations: string[] = [];
+  const strategyTips: string[] = [];
+
+  if (openers >= 2) strengths.push(`Strong opening depth (${openers} openers).`);
+  else {
+    weaknesses.push("Insufficient opening batters (< 2).");
+    recommendations.push("Prioritize an opening batter to stabilize the top order.");
+  }
+  if (middleOrder >= 2) strengths.push(`Solid middle-order batting (${middleOrder} options).`);
+  else recommendations.push("Add middle-order batting depth to anchor innings.");
+
+  if (wks >= 1) strengths.push(`Wicketkeeping covered (${wks} WK${wks > 1 ? "s" : ""}).`);
+  else {
+    weaknesses.push("Missing specialist wicketkeeper.");
+    recommendations.push("You need a specialist wicketkeeper immediately.");
+  }
+  if (wks === 1 && team.squad_count >= 10) {
+    recommendations.push("Consider adding a backup wicketkeeping option for squad depth.");
+  }
+
+  if (finishers >= 1) strengths.push(`Finishing firepower available (${finishers} finisher${finishers > 1 ? "s" : ""}).`);
+  else {
+    weaknesses.push("Lack of finishing ability.");
+    recommendations.push("Your team lacks a reliable lower-middle-order finisher.");
+  }
+
+  if (bowlers + ars >= 5) strengths.push(`Healthy bowling volume (${bowlers + ars} bowling options).`);
+  else {
+    weaknesses.push("Insufficient bowling options (< 5 bowlers/ARs).");
+    recommendations.push("Your squad needs more bowling options to cover 20 overs reliably.");
+  }
+
+  if (ppBowlers < 1) {
+    weaknesses.push("Lack of powerplay bowling specialist.");
+    recommendations.push("Target a new-ball / powerplay bowling specialist.");
+  }
+  if (deathBowlers < 1) {
+    weaknesses.push("Lack of death-over specialist.");
+    recommendations.push("Your pace attack needs a specialist death bowler.");
+  }
+  if (spinners < 1) {
+    weaknesses.push("Missing front-line spinner / spin all-rounder.");
+    recommendations.push("You have limited spin-bowling options; prioritize a front-line spinner.");
+  }
+  if (ars < 1) {
+    weaknesses.push("Insufficient all-rounders for balance.");
+    recommendations.push("Add at least 1–2 all-rounders for Playing XI flexibility.");
+  }
+  if (team.overseas_count > room.rules.max_overseas_in_squad) {
+    weaknesses.push("Too many overseas players.");
+  }
+
+  if (remainingOsSlots <= 1 && remainingNeededForMin > 0) {
+    strategyTips.push("Your overseas slots are nearly full. Prioritize domestic players for remaining positions.");
+  } else if (remainingOsSlots >= 3) {
+    strategyTips.push(`You still have ${remainingOsSlots} overseas slots open for high-impact foreign roles.`);
+  }
+  if (remainingNeededForMin > 0) {
+    const avgPerSlot = team.remaining_purse / remainingNeededForMin;
+    strategyTips.push(
+      `Reserve at least ${formatMoney(recommendedReserve, room.rules.currency)} for ${remainingNeededForMin} remaining minimum slot(s) (~${formatMoney(avgPerSlot, room.rules.currency)}/slot available).`
+    );
+    if (avgPerSlot < minBase * 2.5) {
+      strategyTips.push("Your remaining purse is tight relative to open slots — focus on base-price value picks.");
+    } else {
+      strategyTips.push("Your purse allows targeting a marquee upgrade in your weakest department.");
+    }
+  } else {
+    strategyTips.push(`Minimum ${minTarget}-player squad met! Remaining purse can be used selectively for high-value backups.`);
+  }
+
+  const radarData = [
+    { metric: "Openers", score: Math.min(100, openers * 50) },
+    { metric: "Middle", score: Math.min(100, middleOrder * 50) },
+    { metric: "Finishers", score: Math.min(100, finishers * 60) },
+    { metric: "WK", score: Math.min(100, wks * 80) },
+    { metric: "All-Round", score: Math.min(100, ars * 50) },
+    { metric: "Pace/PP/Death", score: Math.min(100, (ppBowlers + deathBowlers) * 35) },
+    { metric: "Spin", score: Math.min(100, spinners * 60) },
+  ];
 
   const chartData = [
     { role: "BAT", count: team.roles.BAT || 0, color: "#38bdf8" },
@@ -87,22 +175,64 @@ export const SquadPage: React.FC<SquadPageProps> = ({ room, participantId }) => 
       {/* KPI Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
         {[
-          { label: "Total Players", val: `${team.squad_count}` },
-          { label: "Vacant Slots", val: `${team.vacant_slots}` },
-          { label: "Batters", val: `${team.roles.BAT || 0}` },
-          { label: "Wicketkeepers", val: `${wks}` },
-          { label: "All-Rounders", val: `${ars}` },
-          { label: "Bowlers", val: `${bowlers}` },
-          { label: "Overseas", val: `${team.overseas_count}/${room.rules.max_overseas_in_squad}` },
+          { label: "Total Players", val: `${team.squad_count}/${minTarget} min` },
+          { label: "Domestic / OS", val: `${domesticCount} / ${team.overseas_count}` },
+          { label: "OS Slots Left", val: `${remainingOsSlots}/${room.rules.max_overseas_in_squad}` },
+          { label: "XI OS Limit", val: `${room.rules.max_overseas_in_xi}` },
+          { label: "BAT / WK", val: `${batters} / ${wks}` },
+          { label: "AR / BOWL", val: `${ars} / ${bowlers}` },
+          { label: "Bench Depth", val: `${benchStrength}` },
           { label: "Purse Left", val: formatMoney(team.remaining_purse, room.rules.currency), gold: true },
         ].map((kpi) => (
           <div key={kpi.label} className="broadcast-card p-3">
             <div className="text-[10px] uppercase tracking-wider text-slate-400">{kpi.label}</div>
-            <div className={`font-display-num text-2xl font-bold mt-0.5 ${kpi.gold ? "text-amber-300" : "text-white"}`}>
+            <div className={`font-display-num text-xl font-bold mt-0.5 ${kpi.gold ? "text-amber-300" : "text-white"}`}>
               {kpi.val}
             </div>
           </div>
         ))}
+      </div>
+
+      {/* Specialist & Purse Utilization Bars */}
+      <div className="grid md:grid-cols-3 gap-4">
+        <div className="broadcast-card p-4 space-y-2">
+          <div className="flex justify-between text-xs">
+            <span className="text-slate-400 uppercase tracking-wider">Squad Completeness</span>
+            <strong className="text-white">{completenessPct}% ({team.squad_count}/{minTarget})</strong>
+          </div>
+          <div className="h-2 bg-slate-800 rounded-full overflow-hidden">
+            <div className="h-full bg-emerald-400 rounded-full" style={{ width: `${completenessPct}%` }} />
+          </div>
+          <div className="text-[11px] text-slate-400">
+            Openers: {openers} · Middle: {middleOrder} · Finishers: {finishers}
+          </div>
+        </div>
+
+        <div className="broadcast-card p-4 space-y-2">
+          <div className="flex justify-between text-xs">
+            <span className="text-slate-400 uppercase tracking-wider">Purse Utilization</span>
+            <strong className="text-amber-300">{spendPct}% spent</strong>
+          </div>
+          <div className="h-2 bg-slate-800 rounded-full overflow-hidden">
+            <div className="h-full bg-amber-400 rounded-full" style={{ width: `${spendPct}%` }} />
+          </div>
+          <div className="text-[11px] text-slate-400">
+            Spent {formatMoney(team.spent, room.rules.currency)} of {formatMoney(team.starting_purse, room.rules.currency)}
+          </div>
+        </div>
+
+        <div className="broadcast-card p-4 space-y-2">
+          <div className="flex justify-between text-xs">
+            <span className="text-slate-400 uppercase tracking-wider">Bowling Phase Coverage</span>
+            <strong className="text-sky-300">{bowlers + ars} options</strong>
+          </div>
+          <div className="text-xs text-slate-300 pt-1">
+            Powerplay: <strong>{ppBowlers}</strong> · Spin: <strong>{spinners}</strong> · Death: <strong>{deathBowlers}</strong>
+          </div>
+          <div className="text-[11px] text-slate-400">
+            Overseas Cap: {team.overseas_count}/{room.rules.max_overseas_in_squad} squad · {room.rules.max_overseas_in_xi} XI max
+          </div>
+        </div>
       </div>
 
       <div className="grid lg:grid-cols-12 gap-6">
@@ -130,15 +260,58 @@ export const SquadPage: React.FC<SquadPageProps> = ({ room, participantId }) => 
             </div>
           </div>
 
-          <div className="broadcast-card p-5 space-y-3">
-            <div className="text-xs font-semibold uppercase tracking-widest text-slate-300">
-              Weakness Analyzer
+          <div className="broadcast-panel p-5 space-y-3">
+            <div className="text-xs font-semibold uppercase tracking-widest text-slate-300 flex items-center gap-1.5">
+              <Compass className="w-3.5 h-3.5 text-sky-400" /> Squad Balance Radar
             </div>
-            {weaknesses.length === 0 ? (
+            <div className="h-56">
+              <ResponsiveContainer width="100%" height="100%">
+                <RadarChart data={radarData}>
+                  <PolarGrid stroke="#334155" />
+                  <PolarAngleAxis dataKey="metric" stroke="#94a3b8" fontSize={10} />
+                  <PolarRadiusAxis domain={[0, 100]} tick={false} axisLine={false} />
+                  <Radar dataKey="score" stroke="#f5c542" fill="#f5c542" fillOpacity={0.35} />
+                </RadarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          <div className="broadcast-card p-5 space-y-3">
+            <div className="text-xs font-semibold uppercase tracking-widest text-indigo-300 flex items-center gap-1.5">
+              <TrendingUp className="w-3.5 h-3.5" /> Strategic Role Recommendations
+            </div>
+            {recommendations.length === 0 ? (
               <div className="flex items-center gap-2 text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-lg p-3">
-                <CheckCircle2 className="w-4 h-4 shrink-0" /> Well-balanced squad! No major structural gaps detected.
+                <CheckCircle2 className="w-4 h-4 shrink-0" /> Well-balanced squad! Focus on high-value backups.
               </div>
             ) : (
+              <div className="space-y-1.5">
+                {recommendations.map((rec) => (
+                  <div key={rec} className="text-xs text-slate-200 bg-indigo-500/10 border border-indigo-500/25 rounded-lg p-2.5">
+                    • {rec}
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="pt-2 border-t border-slate-800 space-y-1">
+              <div className="text-[10px] uppercase tracking-wider text-amber-400 font-semibold">Actionable Tips</div>
+              {strategyTips.map((tip) => (
+                <div key={tip} className="text-[11px] text-slate-300">→ {tip}</div>
+              ))}
+            </div>
+          </div>
+
+          <div className="broadcast-card p-5 space-y-3">
+            <div className="text-xs font-semibold uppercase tracking-widest text-slate-300">
+              Strengths &amp; Gaps
+            </div>
+            {strengths.map((s) => (
+              <div key={s} className="flex items-start gap-2 text-xs text-emerald-200 bg-emerald-500/10 border border-emerald-500/25 rounded-lg p-2">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-400" />
+                <span>{s}</span>
+              </div>
+            ))}
+            {weaknesses.length > 0 && (
               <div className="space-y-2">
                 {weaknesses.map((w) => (
                   <div key={w} className="flex items-start gap-2 text-xs text-amber-200 bg-amber-500/10 border border-amber-500/25 rounded-lg p-2.5">
@@ -194,7 +367,11 @@ export const SquadPage: React.FC<SquadPageProps> = ({ room, participantId }) => 
                         </span>
                       </td>
                       <td className="py-2.5 pr-3 uppercase text-[10px] font-semibold text-slate-300">
-                        {p.acquisition_type}
+                        {p.acquisition_type === "rtm" && p.highest_bidding_team_code
+                          ? `RTM (bid: ${p.highest_bidding_team_code})`
+                          : p.acquisition_type === "ai_auto"
+                          ? "AI AUTO"
+                          : p.acquisition_type}
                       </td>
                       <td className="py-2.5 pr-3 text-[10px] text-slate-400">
                         {[

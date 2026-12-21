@@ -14,18 +14,22 @@ from app.schemas.api_schemas import (
     RtmCounterRequest,
     RtmDecisionRequest,
     SelectTeamRequest,
+    SkipEntireVoteRequest,
     UpdateRoomConfigRequest,
 )
 from app.services.auction_engine import (
     close_current_lot,
     complete_auction,
+    initiate_skip_entire_auction,
     pause_auction,
     place_bid,
     resolve_rtm_counter,
     resolve_rtm_decision,
     resume_auction,
     serialize_room_state,
+    skip_player,
     start_auction,
+    vote_skip_entire_auction,
 )
 from app.services.multiplayer import create_room, join_room, select_franchise, ws_manager
 
@@ -257,6 +261,50 @@ async def api_place_bid(code: str, body: BidRequest, db: Session = Depends(get_d
         raise HTTPException(status_code=400, detail=msg)
 
     ws_manager.reset_ai_cooldown(room.room_code, delay_seconds=1.4)
+    db.refresh(room)
+    state = serialize_room_state(db, room)
+    await ws_manager.broadcast_state(room.room_code, state)
+    return state
+
+
+@router.post("/{code}/skip")
+async def api_skip_player(code: str, body: HostActionRequest, db: Session = Depends(get_db)):
+    room = _get_room_or_404(db, code)
+    participant = _get_participant_or_403(db, room, body.session_token)
+    ok, msg, all_skipped = skip_player(db, room, participant)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    if all_skipped:
+        # Let AI teams evaluate immediately on next tick
+        ws_manager.reset_ai_cooldown(room.room_code, delay_seconds=0.25)
+    db.refresh(room)
+    state = serialize_room_state(db, room)
+    await ws_manager.broadcast_state(room.room_code, state)
+    return state
+
+
+@router.post("/{code}/skip-auction/initiate")
+async def api_initiate_skip_entire_auction(code: str, body: HostActionRequest, db: Session = Depends(get_db)):
+    room = _get_room_or_404(db, code)
+    participant = _get_participant_or_403(db, room, body.session_token)
+    ok, msg, completed = initiate_skip_entire_auction(db, room, participant)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    if not completed:
+        ws_manager.ensure_room_loop(room.room_code)
+    db.refresh(room)
+    state = serialize_room_state(db, room)
+    await ws_manager.broadcast_state(room.room_code, state)
+    return state
+
+
+@router.post("/{code}/skip-auction/vote")
+async def api_vote_skip_entire_auction(code: str, body: SkipEntireVoteRequest, db: Session = Depends(get_db)):
+    room = _get_room_or_404(db, code)
+    participant = _get_participant_or_403(db, room, body.session_token)
+    ok, msg, _ = vote_skip_entire_auction(db, room, participant, body.agree)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
     db.refresh(room)
     state = serialize_room_state(db, room)
     await ws_manager.broadcast_state(room.room_code, state)

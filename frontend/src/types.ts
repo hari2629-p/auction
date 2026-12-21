@@ -121,6 +121,8 @@ export interface SquadPurchase {
   death_bowler: boolean;
   price: number;
   acquisition_type: string;
+  highest_bidding_team_code?: string | null;
+  rtm_claiming_team_code?: string | null;
   stats_available: boolean;
 }
 
@@ -172,6 +174,7 @@ export interface CurrentLot {
   next_valid_bid: number;
   current_bid: number | null;
   current_bidder_team_id: number | null;
+  final_winner_team_id?: number | null;
   rtm_eligible_auction_team_id: number | null;
   rtm_original_bid: number | null;
   rtm_counter_bid: number | null;
@@ -248,6 +251,32 @@ export interface RoomState {
     current_lot_index: number;
     total_lots: number;
     unsold_count: number;
+    skipped_participant_ids?: number[];
+    skipped_team_codes?: string[];
+    all_humans_skipped?: boolean;
+    current_set_name?: string | null;
+    current_set_remaining?: number;
+    skip_auction_vote?: {
+      active?: boolean;
+      initiated_by?: number;
+      expires_at?: string;
+      votes?: Record<string, "agree" | "reject">;
+      status?: "none" | "voting" | "approved" | "cancelled";
+    };
+    ai_completion_progress?: {
+      active?: boolean;
+      completed?: boolean;
+      total_added?: number;
+      total_teams?: number;
+      completed_teams?: Array<{
+        code: string;
+        added: number;
+        squad_size: number;
+        overseas_count: number;
+        remaining_purse: number;
+      }>;
+    };
+    lineups_locked?: boolean;
     timer_seconds_remaining: number | null;
     auctioneer_call?: string;
     current_lot: CurrentLot | null;
@@ -275,6 +304,14 @@ export interface RoomState {
     message: string;
     meta?: Record<string, unknown>;
   }>;
+  pool_summary?: {
+    total_players: number;
+    domestic_players: number;
+    overseas_players: number;
+    roles: Record<string, number>;
+    base_price_distribution: Record<string, number>;
+    sets: Array<{ name: string; count: number }>;
+  };
   server_time: string;
 }
 
@@ -332,10 +369,98 @@ export interface EvaluatedTeam {
   impact_sub: EvaluatedPlayer | null;
   squad: EvaluatedPlayer[];
   balance_breakdown: Record<string, number>;
+  strengths?: string[];
   weaknesses: string[];
+  auction_efficiency_score?: number;
+  retained_core_score?: number;
+  batting_score?: number;
+  bowling_score?: number;
+  gaps_filled?: string[];
   overseas_in_xi: number;
   overseas_in_squad: number;
   bowling_options_in_xi: number;
+  season_report?: {
+    team_overview: {
+      squad_size: number;
+      retained_count: number;
+      auction_purchases_count: number;
+      rtm_purchases_count: number;
+      total_spent: number;
+      remaining_purse: number;
+      overseas_count: number;
+      role_distribution: Record<string, number>;
+      retained_players: Array<any>;
+      auction_purchases: Array<any>;
+      rtm_purchases: Array<any>;
+    };
+    team_composition: {
+      best_playing_xi: Array<any>;
+      best_batting_combination: Array<any>;
+      best_bowling_combination: Array<any>;
+      all_rounder_coverage: number;
+      wicketkeeper_options: number;
+      bench_strength: number;
+      strongest_department: string;
+      weakest_department: string;
+      missing_roles: string[];
+    };
+    auction_performance: {
+      auction_efficiency_score: number;
+      retained_core_score: number;
+      gaps_filled: string[];
+      best_buy: any;
+      most_valuable_purchase: any;
+      biggest_bargain: any;
+      most_expensive_purchase: any;
+      overpriced_purchase: any;
+      best_rtm_decision: any;
+      most_important_improvement: string;
+      alternative_suggestions: Array<any>;
+    };
+    season_performance: {
+      actual_historical: {
+        available: boolean;
+        is_actual_historical: boolean;
+        source_url?: string;
+        pos?: number;
+        played?: number;
+        won?: number;
+        lost?: number;
+        points?: number;
+        nrr?: string;
+        playoffs?: boolean;
+        finish?: string;
+        note?: string;
+      };
+      simulated_squad_projection: {
+        is_simulated: boolean;
+        top_run_scorer: any;
+        top_wicket_taker: any;
+        mvp: any;
+        biggest_positive_surprise: any;
+        biggest_disappointment: any;
+      };
+    };
+  };
+}
+
+export interface ScenarioAnalysis {
+  seed: string;
+  scenarios: Array<{
+    id: string;
+    name: string;
+    description: string;
+    is_simulated: boolean;
+    projected_winner: string | null;
+    rankings: Array<{
+      code: string;
+      name: string;
+      primary_color: string;
+      score: number;
+      rank: number;
+      delta_vs_baseline: number;
+    }>;
+  }>;
 }
 
 export interface AuctionResultsPayload {
@@ -369,6 +494,26 @@ export interface AuctionResultsPayload {
     best_historical_stats_name: string | null;
     disclaimer: string;
   };
+  scenario_analysis?: ScenarioAnalysis;
+  actual_season_standings?: {
+    season_year: number;
+    source_url: string;
+    champion: string;
+    runners_up: string;
+    awards: Record<string, any>;
+    standings: Array<{
+      pos: number;
+      code: string;
+      played: number;
+      won: number;
+      lost: number;
+      nr: number;
+      points: number;
+      nrr: string;
+      playoffs: boolean;
+      finish: string;
+    }>;
+  } | null;
 }
 
 export interface RoomSummary {
@@ -417,6 +562,115 @@ export interface LotBoardItem {
   sold_price: number | null;
 }
 
+export interface LineupPlayerItem {
+  season_player_id: number;
+  player_id: number;
+  full_name: string;
+  nationality: string;
+  is_overseas: boolean;
+  role: "BAT" | "BOWL" | "AR" | "WK";
+  sub_role: string | null;
+  is_opener: boolean;
+  is_finisher: boolean;
+  powerplay_bowler: boolean;
+  death_bowler: boolean;
+  price: number;
+  acquisition_type: string;
+  perf_score: number;
+  bat_score: number;
+  bowl_score: number;
+  rated: boolean;
+}
+
+export interface RoomLineupsResponse {
+  room_code: string;
+  season_year: number;
+  lineups_locked: boolean;
+  max_overseas_in_xi: number;
+  max_overseas_in_squad: number;
+  teams: Array<{
+    auction_team_id: number;
+    code: string;
+    name: string;
+    primary_color: string;
+    is_ai: boolean;
+    ai_personality: string;
+    participant_id: number | null;
+    squad: LineupPlayerItem[];
+    lineup: {
+      player_ids?: number[];
+      batting_order?: number[];
+      captain_id?: number;
+      vice_captain_id?: number;
+      wicketkeeper_id?: number;
+      primary_bowlers?: number[];
+      secondary_bowlers?: number[];
+      strategy?: string;
+      is_auto?: boolean;
+      confirmed?: boolean;
+      overseas_count?: number;
+    };
+  }>;
+}
+
+export interface TournamentSimulationPayload {
+  is_simulated: boolean;
+  disclaimer: string;
+  seed: string;
+  simulations_count: number;
+  season_year: number;
+  projected_champion: string | null;
+  projected_runner_up: string | null;
+  featured_standings: Array<{
+    pos: number;
+    code: string;
+    name: string;
+    primary_color: string;
+    played: number;
+    won: number;
+    lost: number;
+    points: number;
+    nrr: number;
+    playoffs: boolean;
+  }>;
+  playoffs: Array<any>;
+  sample_league_scorecards: Array<any>;
+  probabilities: Array<{
+    code: string;
+    name: string;
+    primary_color: string;
+    is_ai: boolean;
+    is_auto_xi: boolean;
+    xi_overall_rating: number;
+    auto_xi_rating: number;
+    xi_delta_vs_auto: number;
+    win_probability: number;
+    playoff_probability: number;
+    expected_position: number;
+    avg_points: number;
+    expected_wins: number;
+    expected_losses: number;
+    best_finish: number;
+    worst_finish: number;
+    consistency_spread: number;
+  }>;
+  most_consistent_franchise: string | null;
+  biggest_surprise_franchise: string | null;
+  lineup_impact: {
+    best_performing_lineup: string | null;
+    most_effective_batting: string | null;
+    most_effective_bowling: string | null;
+    manual_vs_auto: Array<{
+      code: string;
+      is_auto_xi: boolean;
+      submitted_xi_rating: number;
+      auto_xi_rating: number;
+      delta: number;
+    }>;
+  };
+  actual_historical_standings?: any;
+}
+
 export type AppScreen =
   | "landing"
   | "seasons"
@@ -425,5 +679,6 @@ export type AppScreen =
   | "retentions"
   | "auction"
   | "squad"
+  | "lineup"
   | "results"
   | "history";

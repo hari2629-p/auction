@@ -1,5 +1,5 @@
 import React from "react";
-import { Gavel, History, LayoutGrid, Trophy, Users, Shield } from "lucide-react";
+import { ClipboardList, Gavel, History, LayoutGrid, Trophy, Users, Shield } from "lucide-react";
 import type { AppScreen, RoomState } from "../types";
 
 interface NavbarProps {
@@ -52,6 +52,7 @@ export const Navbar: React.FC<NavbarProps> = ({ screen, room, wsConnected, onNav
           {room && navBtn("lobby", "Lobby", Shield)}
           {room && navBtn("auction", "Auction", Gavel, room.status === "lobby")}
           {room && navBtn("squad", "Squads", Users)}
+          {room && navBtn("lineup", "Playing XI", ClipboardList, room.status !== "completed")}
           {room && navBtn("results", "Results", Trophy, room.status === "lobby")}
           {navBtn("history", "History", History)}
         </nav>

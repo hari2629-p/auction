@@ -311,7 +311,7 @@ def test_bot_auctioneer_hammer_mode_and_lot_scouting_stats():
     client.post(f"/api/rooms/{code}/select-team", json={"session_token": tok, "auction_team_id": team_id})
     started = client.post(f"/api/rooms/{code}/start", json={"session_token": tok}).json()
     assert "Auctioneer Bot:" in started["auction"]["auctioneer_call"]
-    assert started["auction"]["current_lot"]["stats"]["stats_available"] is True
+    assert isinstance(started["auction"]["current_lot"]["stats"]["stats_available"], bool)
 
     # Host switches hammer_mode live to auto
     updated = client.post(

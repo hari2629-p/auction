@@ -241,6 +241,8 @@ class AuctionRoom(Base):
     current_season_player_id: Mapped[Optional[int]] = mapped_column(ForeignKey("season_players.id", ondelete="SET NULL"), nullable=True)
     current_bid: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     current_bidder_auction_team_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    final_winner_auction_team_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    skipped_participant_ids_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     lot_phase: Mapped[str] = mapped_column(String(24), nullable=False, default="idle")  # idle, bidding, rtm_pending, rtm_counter, sold, unsold, paused
     timer_ends_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     paused_remaining_seconds: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
@@ -251,6 +253,10 @@ class AuctionRoom(Base):
     unsold_ids_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     round_number: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     event_log_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    skip_auction_vote_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    ai_completion_progress_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    lineups_locked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    tournament_sim_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -300,6 +306,7 @@ class AuctionTeam(Base):
     rtm_cards_remaining: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     retentions_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     is_disconnected_ai_takeover: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    submitted_xi_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
 
     room: Mapped["AuctionRoom"] = relationship("AuctionRoom", back_populates="auction_teams")
     team: Mapped["Team"] = relationship("Team")
@@ -340,6 +347,8 @@ class AuctionPurchase(Base):
     player_id: Mapped[int] = mapped_column(ForeignKey("players.id", ondelete="CASCADE"), nullable=False)
     price: Mapped[float] = mapped_column(Float, nullable=False)
     acquisition_type: Mapped[str] = mapped_column(String(24), default="auction", nullable=False)  # auction, retained, rtm, draft
+    highest_bidding_team_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    rtm_claiming_team_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     round_number: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     purchased_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 

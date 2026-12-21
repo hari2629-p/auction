@@ -6,6 +6,7 @@ import { HistoryPage } from "./pages/HistoryPage";
 import { LandingPage } from "./pages/LandingPage";
 import { LobbyBrowserPage } from "./pages/LobbyBrowserPage";
 import { LobbyRoomPage } from "./pages/LobbyRoomPage";
+import { LineupPage } from "./pages/LineupPage";
 import { ResultsPage } from "./pages/ResultsPage";
 import { RetentionsPage } from "./pages/RetentionsPage";
 import { SeasonSelectPage } from "./pages/SeasonSelectPage";
@@ -156,8 +157,23 @@ export const App: React.FC = () => {
           <SquadPage room={room} participantId={participantId} />
         )}
 
+        {screen === "lineup" && room && (
+          <LineupPage
+            roomCode={room.room_code}
+            sessionToken={sessionToken}
+            participantId={participantId}
+            onNavigate={(next) => {
+              if (next === "results") setResultsRoomCode(room.room_code);
+              setScreen(next);
+            }}
+          />
+        )}
+
         {screen === "results" && (resultsRoomCode || room?.room_code) && (
-          <ResultsPage roomCode={(resultsRoomCode || room?.room_code)!} />
+          <ResultsPage
+            roomCode={(resultsRoomCode || room?.room_code)!}
+            onOpenLineup={room ? () => setScreen("lineup") : undefined}
+          />
         )}
 
         {screen === "history" && (

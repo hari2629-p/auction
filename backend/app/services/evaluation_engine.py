@@ -1,18 +1,25 @@
-"""Historical player performance, squad balance, Best Playing XI, and auction evaluation engine.
+"""Historical player performance, multi-factor squad evaluation, scenario simulation,
+and comprehensive IPL season report engine.
 
 Design principles:
 - Strictly uses actual corresponding-season stats (never career or other-season stats).
 - Missing statistics (stats_available=False / None) are NEVER interpreted as zero performance.
-- Default weights: 65% actual player performance, 25% squad balance, 10% squad depth (configurable).
-- Clearly distinguishes Best Auction Squad, Best Projected Playing XI, and Best Statistical Performance.
+- Sample-size reliability: low-appearance players (e.g. 1 match) are damped so they never
+  outrank consistent full-season performers.
+- Distinguishes retained core from auction/RTM purchases and scores auction efficiency
+  (value for money + gap filling) so retained superstars never auto-win the auction.
+- Generates controlled, reproducible scenario simulations with a recorded random seed,
+  and clearly separates actual historical IPL records from simulated projections.
 """
 
 from __future__ import annotations
 
+import random
 from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from app.data.players_2018 import ACTUAL_SEASON_2018
 from app.db.models import (
     AuctionPurchase,
     AuctionResult,
@@ -23,50 +30,57 @@ from app.db.models import (
     SeasonPlayer,
 )
 
+ACTUAL_SEASON_RECORDS = {
+    2018: ACTUAL_SEASON_2018,
+}
+
 
 def _clamp(value: float, lo: float = 0.0, hi: float = 100.0) -> float:
     return max(lo, min(hi, value))
 
 
 def score_player_performance(sp: SeasonPlayer, stat: Optional[PlayerStat]) -> dict:
-    """Compute a normalized 0-100 role-aware performance score for a single season.
-
-    Returns {"score": float | None, "rated": bool, "bat_score": float | None, "bowl_score": float | None, "note": str}.
-    """
+    """Compute a normalized 0-100 role-aware, appearance-weighted performance score."""
     if not stat or not stat.stats_available:
         return {
             "score": None,
             "rated": False,
             "bat_score": None,
             "bowl_score": None,
+            "reliability": 0.0,
             "note": "Stats unavailable for this season (excluded from penalty; not counted as 0).",
         }
 
     role = sp.player.primary_role
+    matches = stat.matches or 0
+    # Appearance reliability: 1 match -> ~0.50, 5 matches -> ~0.73, 10+ matches -> 1.00
+    reliability = 0.45 + 0.55 * min(1.0, matches / 10.0) if matches > 0 else 0.45
+
     bat_components: list[float] = []
     bowl_components: list[float] = []
 
-    # Batting normalization (feasible IPL season benchmarks)
+    # Batting normalization (runs, average, strike rate, boundaries, consistency)
     if stat.runs is not None and (stat.runs > 0 or (stat.batting_innings or 0) > 0 or role in ("BAT", "WK")):
-        runs_norm = _clamp((stat.runs / 520.0) * 85.0 + min(15.0, (stat.hundreds or 0) * 6.0 + (stat.fifties or 0) * 2.5))
+        boundary_bonus = min(10.0, ((stat.fours or 0) * 0.15) + ((stat.sixes or 0) * 0.35))
+        milestone_bonus = min(12.0, (stat.hundreds or 0) * 6.0 + (stat.fifties or 0) * 2.5)
+        runs_norm = _clamp((stat.runs / 520.0) * 80.0 + milestone_bonus + boundary_bonus * 0.5)
         bat_components.append(runs_norm)
         if stat.batting_average is not None:
-            avg_norm = _clamp((stat.batting_average / 42.0) * 90.0)
-            bat_components.append(avg_norm)
+            bat_components.append(_clamp((stat.batting_average / 42.0) * 90.0))
         if stat.strike_rate is not None:
-            sr_norm = _clamp(((stat.strike_rate - 95.0) / 65.0) * 100.0)
-            bat_components.append(sr_norm)
+            bat_components.append(_clamp(((stat.strike_rate - 95.0) / 65.0) * 100.0))
 
-    # Bowling normalization (feasible IPL season benchmarks)
+    # Bowling normalization (wickets, economy, bowling average, bowling strike rate, dots)
     if stat.wickets is not None and (stat.wickets > 0 or (stat.overs or 0) > 0 or role == "BOWL"):
-        wkt_norm = _clamp((stat.wickets / 18.0) * 92.0)
+        dot_bonus = min(6.0, (stat.dot_balls or 0) * 0.05)
+        wkt_norm = _clamp((stat.wickets / 18.0) * 88.0 + dot_bonus)
         bowl_components.append(wkt_norm)
         if stat.economy is not None:
-            econ_norm = _clamp(((10.2 - stat.economy) / 3.8) * 100.0)
-            bowl_components.append(econ_norm)
+            bowl_components.append(_clamp(((10.2 - stat.economy) / 3.8) * 100.0))
         if stat.bowling_average is not None:
-            bavg_norm = _clamp(((34.0 - stat.bowling_average) / 18.0) * 100.0)
-            bowl_components.append(bavg_norm)
+            bowl_components.append(_clamp(((34.0 - stat.bowling_average) / 18.0) * 100.0))
+        if stat.bowling_strike_rate is not None:
+            bowl_components.append(_clamp(((26.0 - stat.bowling_strike_rate) / 14.0) * 100.0))
 
     bat_score = sum(bat_components) / len(bat_components) if bat_components else None
     bowl_score = sum(bowl_components) / len(bowl_components) if bowl_components else None
@@ -77,47 +91,47 @@ def score_player_performance(sp: SeasonPlayer, stat: Optional[PlayerStat]) -> di
             "rated": False,
             "bat_score": None,
             "bowl_score": None,
+            "reliability": round(reliability, 2),
             "note": "Insufficient verified stat fields to compute performance score.",
         }
 
-    # Combine fairly by role
     if role == "BOWL":
-        if bowl_score is not None:
-            final = bowl_score if bat_score is None else (0.90 * bowl_score + 0.10 * bat_score)
-        else:
-            final = bat_score
+        final = bowl_score if bat_score is None else (0.90 * bowl_score + 0.10 * bat_score)
     elif role == "AR":
         if bat_score is not None and bowl_score is not None:
             final = 0.52 * bat_score + 0.48 * bowl_score
         else:
-            final = (bat_score if bat_score is not None else bowl_score) * 0.95
+            final = (bat_score if bat_score is not None else bowl_score) * 0.92
     else:  # BAT or WK
-        if bat_score is not None:
-            final = bat_score if bowl_score is None else (0.92 * bat_score + 0.08 * bowl_score)
-        else:
-            final = bowl_score
+        final = bat_score if bowl_score is None else (0.92 * bat_score + 0.08 * bowl_score)
 
-    # Slight fielding / consistency bonus when verified
+    # Fielding / WK contributions
     if stat.catches is not None:
         final += min(3.0, stat.catches * 0.35)
     if stat.stumpings is not None:
         final += min(2.5, stat.stumpings * 0.7)
 
+    # Apply sample-size reliability so 1-match cameos don't outrank full-season performers
+    reliable_final = final * reliability
+
     return {
-        "score": round(_clamp(final), 2),
+        "score": round(_clamp(reliable_final), 2),
         "rated": True,
-        "bat_score": round(bat_score, 2) if bat_score is not None else None,
-        "bowl_score": round(bowl_score, 2) if bowl_score is not None else None,
-        "note": "Scored strictly from verified season stats.",
+        "bat_score": round(_clamp(bat_score * reliability), 2) if bat_score is not None else None,
+        "bowl_score": round(_clamp(bowl_score * reliability), 2) if bowl_score is not None else None,
+        "reliability": round(reliability, 2),
+        "note": f"Scored from verified season stats ({matches} matches, {round(reliability * 100)}% sample reliability).",
     }
 
 
-def analyze_squad_weaknesses(items: list[dict], rule: AuctionRule) -> list[str]:
+def analyze_squad_strengths_and_weaknesses(items: list[dict], rule: AuctionRule, effective_min_squad: int) -> tuple[list[str], list[str]]:
+    strengths: list[str] = []
     weaknesses: list[str] = []
     if not items:
-        return ["Empty squad — no players acquired."]
+        return [], ["Empty squad — no players acquired."]
 
-    openers = sum(1 for x in items if x["is_opener"])
+    openers = sum(1 for x in items if x["is_opener"] or x["role"] in ("BAT", "WK"))
+    true_openers = sum(1 for x in items if x["is_opener"])
     middle = sum(1 for x in items if x["role"] in ("BAT", "WK") and not x["is_opener"])
     wks = sum(1 for x in items if x["role"] == "WK")
     finishers = sum(1 for x in items if x["is_finisher"])
@@ -128,28 +142,58 @@ def analyze_squad_weaknesses(items: list[dict], rule: AuctionRule) -> list[str]:
     spinners = sum(1 for x in items if x["sub_role"] in ("spinner", "spin_ar"))
     overseas = sum(1 for x in items if x["is_overseas"])
 
-    if openers < 2:
-        weaknesses.append("Insufficient opening batters (fewer than 2).")
-    if middle < 1:
+    if len(items) >= effective_min_squad:
+        strengths.append(f"Full squad depth ({len(items)}/{effective_min_squad} minimum met).")
+    else:
+        weaknesses.append(f"Under minimum squad size ({len(items)}/{effective_min_squad} players).")
+
+    if true_openers >= 2 or openers >= 4:
+        strengths.append("Solid top-order / opening batting options.")
+    else:
+        weaknesses.append("Insufficient opening batters.")
+
+    if middle >= 2:
+        strengths.append("Reliable middle-order batting core.")
+    elif middle < 1:
         weaknesses.append("Lack of middle-order batting depth.")
-    if wks < 1:
+
+    if wks >= 2:
+        strengths.append("Multiple wicketkeeping options.")
+    elif wks < 1:
         weaknesses.append("Missing specialist wicketkeeper.")
-    if finishers < 1:
+
+    if finishers >= 1:
+        strengths.append("Dedicated finishing firepower in the lower-middle order.")
+    else:
         weaknesses.append("Lack of dedicated finishing ability.")
-    if bowlers + ars < 5:
+
+    if bowlers + ars >= 6:
+        strengths.append(f"Deep bowling attack ({bowlers + ars} bowling options).")
+    elif bowlers + ars < 5:
         weaknesses.append("Insufficient bowling options (need at least 5 bowlers/all-rounders).")
-    if pp_bowlers < 1:
-        weaknesses.append("Lack of powerplay bowling specialist.")
-    if death_bowlers < 1:
-        weaknesses.append("Lack of death-over specialist.")
-    if spinners < 1:
+
+    if pp_bowlers >= 1 and death_bowlers >= 1:
+        strengths.append("Covers both powerplay and death-over bowling phases.")
+    else:
+        if pp_bowlers < 1:
+            weaknesses.append("Lack of powerplay bowling specialist.")
+        if death_bowlers < 1:
+            weaknesses.append("Lack of death-over specialist.")
+
+    if spinners >= 1:
+        strengths.append("Front-line spin option available.")
+    else:
         weaknesses.append("No front-line spinner or spin all-rounder.")
-    if ars < 1:
-        weaknesses.append("Insufficient all-rounders for balance.")
+
+    if ars >= 2:
+        strengths.append("Strong all-rounder balance.")
+    elif ars < 1:
+        weaknesses.append("Insufficient all-rounders for XI flexibility.")
+
     if overseas > rule.max_overseas_in_squad:
         weaknesses.append(f"Too many overseas players ({overseas}/{rule.max_overseas_in_squad}).")
 
-    return weaknesses
+    return strengths, weaknesses
 
 
 def compute_balance_score(items: list[dict], rule: AuctionRule) -> tuple[float, dict]:
@@ -186,15 +230,14 @@ def compute_balance_score(items: list[dict], rule: AuctionRule) -> tuple[float, 
 def select_best_playing_xi(
     items: list[dict],
     rule: AuctionRule,
+    excluded_ids: Optional[set[int]] = None,
 ) -> tuple[list[dict], Optional[dict]]:
-    """Select the strongest legal Playing XI respecting max_overseas_in_xi.
-    Also recommends an Impact Substitute where historically enabled (2023+).
-    """
+    """Select the strongest legal Playing XI respecting max_overseas_in_xi."""
     max_os = rule.max_overseas_in_xi
-    # Sort by performance score (rated players ranked ahead; unrated get neutral 50 tiebreak for XI ordering only)
+    pool = [x for x in items if not excluded_ids or x["season_player_id"] not in excluded_ids]
     ranked = sorted(
-        items,
-        key=lambda x: (x["perf_score"] if x["perf_score"] is not None else 45.0, x["price"]),
+        pool,
+        key=lambda x: (x["perf_score"] if x["perf_score"] is not None else 40.0, x["price"]),
         reverse=True,
     )
 
@@ -216,32 +259,27 @@ def select_best_playing_xi(
             os_count += 1
         return True
 
-    # Ensure role skeleton first: 1 WK, 2 openers/BAT, 1 AR, 3 BOWL
     for p in ranked:
-        if p["role"] == "WK":
-            if try_add(p):
-                break
+        if p["role"] == "WK" and try_add(p):
+            break
     for p in ranked:
         if p["is_opener"]:
             try_add(p)
             if sum(1 for x in selected if x["is_opener"]) >= 2:
                 break
     for p in ranked:
-        if p["role"] == "AR":
-            if try_add(p):
-                break
+        if p["role"] == "AR" and try_add(p):
+            break
     for p in ranked:
         if p["role"] == "BOWL":
             try_add(p)
             if sum(1 for x in selected if x["role"] == "BOWL") >= 3:
                 break
-    # Fill remaining spots up to 11 with best available legal players
     for p in ranked:
         try_add(p)
         if len(selected) >= 11:
             break
 
-    # Batting order heuristic
     def order_key(p: dict) -> int:
         if p["is_opener"]:
             return 1
@@ -287,6 +325,285 @@ def compute_depth_score(items: list[dict], xi: list[dict], effective_min_squad: 
     return round(_clamp(bench_size_score + bench_wk + bench_bat + bench_bowl + bench_ar + bench_quality), 2)
 
 
+def compute_auction_efficiency(items: list[dict], currency: str) -> tuple[float, float, list[str]]:
+    """Evaluate ONLY auction/RTM acquisitions (excluding retained/draft players)
+    on value-for-money and how well they filled gaps left by retained players.
+    Returns (auction_efficiency_score, retained_core_score, gaps_filled).
+    """
+    retained = [x for x in items if x["acquisition_type"] in ("retained", "draft")]
+    bought = [x for x in items if x["acquisition_type"] not in ("retained", "draft")]
+
+    ret_rated = [x["perf_score"] for x in retained if x["perf_score"] is not None]
+    retained_core_score = round(sum(ret_rated) / len(ret_rated), 2) if ret_rated else 0.0
+
+    if not bought:
+        return 0.0, retained_core_score, []
+
+    # Value-for-money of auction/RTM purchases
+    unit = 100.0 if currency == "INR" else 1000.0  # 1 Cr or $1M
+    val_scores: list[float] = []
+    for p in bought:
+        if p["perf_score"] is None:
+            continue
+        price_units = max(0.3, p["price"] / unit)
+        # Expected perf per price unit: ~15 perf per Cr is solid value
+        roi = _clamp((p["perf_score"] / (price_units ** 0.55)) * 1.15)
+        val_scores.append(roi)
+
+    roi_avg = sum(val_scores) / len(val_scores) if val_scores else 42.0
+
+    # Gap-filling: roles missing in retained core that were filled via auction/RTM
+    ret_roles = {x["role"] for x in retained}
+    bought_roles = {x["role"] for x in bought}
+    gaps_filled: list[str] = []
+    for role, label in [("WK", "Wicketkeeper"), ("BOWL", "Specialist Bowler"), ("AR", "All-Rounder"), ("BAT", "Top/Middle Batter")]:
+        if role not in ret_roles and role in bought_roles:
+            gaps_filled.append(label)
+
+    if not any(x["is_opener"] for x in retained) and any(x["is_opener"] for x in bought):
+        gaps_filled.append("Opener")
+    if not any(x["death_bowler"] for x in retained) and any(x["death_bowler"] for x in bought):
+        gaps_filled.append("Death Bowler")
+    if not any(x["powerplay_bowler"] for x in retained) and any(x["powerplay_bowler"] for x in bought):
+        gaps_filled.append("Powerplay Bowler")
+
+    gap_bonus = min(25.0, len(gaps_filled) * 5.0)
+    volume_bonus = min(15.0, len(bought) * 1.1)
+    efficiency = _clamp(roi_avg * 0.65 + gap_bonus + volume_bonus)
+    return round(efficiency, 2), retained_core_score, gaps_filled
+
+
+def _run_scenario_simulations(
+    evaluated_teams: list[dict],
+    rule: AuctionRule,
+    seed_str: str,
+) -> dict:
+    """Run controlled, reproducible multi-scenario simulations without altering historical stats."""
+    rng = random.Random(seed_str)
+    baseline_ranks = {t["code"]: t["rank"] for t in evaluated_teams}
+
+    scenarios_spec = [
+        ("average", "Average / Historical Baseline", "Players perform near their verified historical season output."),
+        ("best_case", "Best-Case Potential", "Key performers hit peak form while role players contribute efficiently."),
+        ("injury_availability", "Injury & Availability Shock", "1–2 key players per franchise miss games; bench depth steps up."),
+        ("poor_form", "Poor-Form / Slump", "Top stars underperform; balanced squads with multi-contributor depth thrive."),
+        ("balanced_squad", "Balanced-Squad Synergy", "Role coverage, phase specialists, and overseas balance dominate."),
+        ("bowling_dominant", "Bowling-Dominant Conditions", "Bowling attack, powerplay/death specialists, and economy carry extra weight."),
+        ("batting_dominant", "Batting-Dominant Conditions", "Batting depth, strike rates, openers, and finishers drive outcomes."),
+    ]
+
+    scenarios_out: list[dict] = []
+    for scen_id, scen_name, scen_desc in scenarios_spec:
+        rows: list[dict] = []
+        for t in evaluated_teams:
+            xi = t["playing_xi"]
+            items = t["squad"]
+            if scen_id == "average":
+                score = t["total_score"]
+            elif scen_id == "best_case":
+                peak_bonus = rng.uniform(4.0, 10.0) + (t["batting_score"] * 0.04)
+                score = round(_clamp(t["total_score"] + peak_bonus), 2)
+            elif scen_id == "injury_availability":
+                # Randomly sideline up to 2 top-rated players and re-select XI
+                rated_sorted = sorted([x for x in items if x["perf_score"] is not None], key=lambda x: x["perf_score"], reverse=True)
+                drop_count = min(2, max(0, len(rated_sorted) - 1))
+                injured = set()
+                if drop_count > 0:
+                    for cand in rng.sample(rated_sorted[: min(5, len(rated_sorted))], drop_count):
+                        injured.add(cand["season_player_id"])
+                alt_xi, _ = select_best_playing_xi(items, rule, excluded_ids=injured)
+                alt_rated = [x["perf_score"] for x in alt_xi if x["perf_score"] is not None]
+                alt_perf = (sum(alt_rated) / len(alt_rated)) * (0.35 + 0.65 * min(1.0, len(alt_xi) / 11.0)) if alt_rated else 0.0
+                score = round(_clamp(0.45 * alt_perf + 0.25 * t["balance_score"] + 0.30 * t["depth_score"]), 2)
+            elif scen_id == "poor_form":
+                slump = rng.uniform(5.0, 12.0)
+                score = round(_clamp(0.35 * max(0.0, t["performance_score"] - slump) + 0.35 * t["balance_score"] + 0.30 * t["depth_score"]), 2)
+            elif scen_id == "balanced_squad":
+                score = round(_clamp(0.30 * t["performance_score"] + 0.50 * t["balance_score"] + 0.20 * t["depth_score"]), 2)
+            elif scen_id == "bowling_dominant":
+                score = round(_clamp(0.30 * t["performance_score"] + 0.45 * t["bowling_score"] + 0.25 * t["balance_score"]), 2)
+            else:  # batting_dominant
+                score = round(_clamp(0.30 * t["performance_score"] + 0.45 * t["batting_score"] + 0.25 * t["balance_score"]), 2)
+
+            rows.append({"code": t["code"], "name": t["name"], "primary_color": t["primary_color"], "score": score})
+
+        rows.sort(key=lambda r: r["score"], reverse=True)
+        for idx, r in enumerate(rows, start=1):
+            r["rank"] = idx
+            r["delta_vs_baseline"] = baseline_ranks.get(r["code"], idx) - idx
+
+        scenarios_out.append(
+            {
+                "id": scen_id,
+                "name": scen_name,
+                "description": scen_desc,
+                "is_simulated": True,
+                "projected_winner": rows[0]["code"] if rows else None,
+                "rankings": rows,
+            }
+        )
+
+    return {"seed": seed_str, "scenarios": scenarios_out}
+
+
+def _build_team_season_report(
+    team_eval: dict,
+    all_pool_players: list[dict],
+    season_year: int,
+    rule: AuctionRule,
+) -> dict:
+    items = team_eval["squad"]
+    xi = team_eval["playing_xi"]
+    xi_ids = {x["season_player_id"] for x in xi}
+
+    retained = [x for x in items if x["acquisition_type"] in ("retained", "draft")]
+    normal_buys = [x for x in items if x["acquisition_type"] == "auction"]
+    rtm_buys = [x for x in items if x["acquisition_type"] == "rtm"]
+    auction_and_rtm = normal_buys + rtm_buys
+
+    roles = {"BAT": 0, "BOWL": 0, "AR": 0, "WK": 0}
+    for x in items:
+        roles[x["role"]] = roles.get(x["role"], 0) + 1
+
+    # Team composition
+    best_bat = sorted([x for x in xi if x["role"] in ("BAT", "WK", "AR")], key=lambda x: x["perf_score"] or 0, reverse=True)[:5]
+    best_bowl = sorted([x for x in xi if x["role"] in ("BOWL", "AR")], key=lambda x: x["bowl_score"] or x["perf_score"] or 0, reverse=True)[:5]
+    bench = [x for x in items if x["season_player_id"] not in xi_ids]
+
+    dept_scores = {
+        "Batting": team_eval["batting_score"],
+        "Bowling": team_eval["bowling_score"],
+        "All-Rounders": team_eval["all_rounder_score"],
+        "Wicketkeeping": team_eval["wk_score"],
+    }
+    strongest_dept = max(dept_scores.items(), key=lambda kv: kv[1])[0] if items else "N/A"
+    weakest_dept = min(dept_scores.items(), key=lambda kv: kv[1])[0] if items else "N/A"
+
+    # Auction performance (strictly on auction & RTM buys)
+    rated_buys = [x for x in auction_and_rtm if x["perf_score"] is not None]
+    best_buy = max(rated_buys, key=lambda x: x["perf_score"], default=None)
+    most_valuable = max(rated_buys, key=lambda x: x["perf_score"] / max(0.5, (x["price"] / 100.0) ** 0.55), default=None)
+    bargains = [x for x in rated_buys if x["price"] <= (300.0 if rule.currency == "INR" else 300.0)]
+    biggest_bargain = max(bargains, key=lambda x: x["perf_score"], default=most_valuable)
+    most_expensive = max(auction_and_rtm, key=lambda x: x["price"], default=None)
+    overpriced = min(
+        [x for x in rated_buys if x["price"] >= (200.0 if rule.currency == "INR" else 200.0)],
+        key=lambda x: x["perf_score"] / max(1.0, x["price"] / 100.0),
+        default=None,
+    )
+    best_rtm = max(rtm_buys, key=lambda x: (x["perf_score"] or 0), default=None)
+
+    # Alternative suggestions from pool (not bought by this team, same role as weakest buy or gap, higher perf/price)
+    team_sp_ids = {x["season_player_id"] for x in items}
+    alternatives = []
+    if weakest_dept in ("Batting", "Bowling"):
+        target_role = "BAT" if weakest_dept == "Batting" else "BOWL"
+        cands = [
+            p for p in all_pool_players
+            if p["season_player_id"] not in team_sp_ids
+            and p["role"] == target_role
+            and p["perf_score"] is not None
+        ]
+        cands.sort(key=lambda p: p["perf_score"], reverse=True)
+        alternatives = [{"full_name": c["full_name"], "role": c["role"], "perf_score": c["perf_score"], "base_price": c["base_price"]} for c in cands[:3]]
+
+    # Squad season stats (simulated from actual-season stats of drafted squad)
+    top_scorer = max([x for x in items if (x["stats"]["runs"] or 0) > 0], key=lambda x: x["stats"]["runs"] or 0, default=None)
+    top_wicket = max([x for x in items if (x["stats"]["wickets"] or 0) > 0], key=lambda x: x["stats"]["wickets"] or 0, default=None)
+    mvp_player = max(rated_buys or [x for x in items if x["perf_score"] is not None], key=lambda x: x["perf_score"] or 0, default=None)
+    surprise = max(
+        [x for x in rated_buys if x["price"] <= (250.0 if rule.currency == "INR" else 250.0)],
+        key=lambda x: x["perf_score"] or 0,
+        default=None,
+    )
+    disappointment = min(
+        [x for x in rated_buys if x["price"] >= (300.0 if rule.currency == "INR" else 300.0)],
+        key=lambda x: x["perf_score"] or 0,
+        default=None,
+    )
+
+    # Actual historical IPL season record (clearly separated from simulated)
+    actual_record = None
+    season_rec = ACTUAL_SEASON_RECORDS.get(season_year)
+    if season_rec:
+        st_row = next((s for s in season_rec["standings"] if s["code"] == team_eval["code"]), None)
+        if st_row:
+            actual_record = {
+                "available": True,
+                "is_actual_historical": True,
+                "source_url": season_rec["source_url"],
+                **st_row,
+            }
+    if not actual_record:
+        actual_record = {"available": False, "is_actual_historical": True, "note": f"Historical standings not imported for IPL {season_year}."}
+
+    def _brief(p: Optional[dict]) -> Optional[dict]:
+        if not p:
+            return None
+        return {
+            "full_name": p["full_name"],
+            "role": p["role"],
+            "price": p["price"],
+            "acquisition_type": p["acquisition_type"],
+            "highest_bidding_team_code": p.get("highest_bidding_team_code"),
+            "rtm_claiming_team_code": p.get("rtm_claiming_team_code"),
+            "perf_score": p["perf_score"],
+            "runs": p["stats"]["runs"],
+            "wickets": p["stats"]["wickets"],
+        }
+
+    return {
+        "team_overview": {
+            "squad_size": len(items),
+            "retained_count": len(retained),
+            "auction_purchases_count": len(normal_buys),
+            "rtm_purchases_count": len(rtm_buys),
+            "total_spent": team_eval["total_spent"],
+            "remaining_purse": team_eval["remaining_purse"],
+            "overseas_count": team_eval["overseas_in_squad"],
+            "role_distribution": roles,
+            "retained_players": [_brief(x) for x in retained],
+            "auction_purchases": [_brief(x) for x in normal_buys],
+            "rtm_purchases": [_brief(x) for x in rtm_buys],
+        },
+        "team_composition": {
+            "best_playing_xi": [_brief(x) for x in xi],
+            "best_batting_combination": [_brief(x) for x in best_bat],
+            "best_bowling_combination": [_brief(x) for x in best_bowl],
+            "all_rounder_coverage": roles["AR"],
+            "wicketkeeper_options": roles["WK"],
+            "bench_strength": len(bench),
+            "strongest_department": strongest_dept,
+            "weakest_department": weakest_dept,
+            "missing_roles": team_eval["weaknesses"],
+        },
+        "auction_performance": {
+            "auction_efficiency_score": team_eval["auction_efficiency_score"],
+            "retained_core_score": team_eval["retained_core_score"],
+            "gaps_filled": team_eval["gaps_filled"],
+            "best_buy": _brief(best_buy),
+            "most_valuable_purchase": _brief(most_valuable),
+            "biggest_bargain": _brief(biggest_bargain),
+            "most_expensive_purchase": _brief(most_expensive),
+            "overpriced_purchase": _brief(overpriced),
+            "best_rtm_decision": _brief(best_rtm),
+            "most_important_improvement": f"Filled {', '.join(team_eval['gaps_filled'])}" if team_eval["gaps_filled"] else "Reinforced core squad",
+            "alternative_suggestions": alternatives,
+        },
+        "season_performance": {
+            "actual_historical": actual_record,
+            "simulated_squad_projection": {
+                "is_simulated": True,
+                "top_run_scorer": _brief(top_scorer),
+                "top_wicket_taker": _brief(top_wicket),
+                "mvp": _brief(mvp_player),
+                "biggest_positive_surprise": _brief(surprise),
+                "biggest_disappointment": _brief(disappointment),
+            },
+        },
+    }
+
+
 def evaluate_room(db: Session, room: AuctionRoom, weights: Optional[dict] = None) -> dict:
     """Evaluate all franchises in a completed (or active) room and persist AuctionResults."""
     rule: AuctionRule = room.season.rules
@@ -300,6 +617,7 @@ def evaluate_room(db: Session, room: AuctionRoom, weights: Optional[dict] = None
     w_perf, w_bal, w_dep = w_perf / w_sum, w_bal / w_sum, w_dep / w_sum
 
     teams = db.query(AuctionTeam).filter(AuctionTeam.room_id == room.id).all()
+    team_by_id = {t.id: t for t in teams}
     all_purchases = db.query(AuctionPurchase).filter(AuctionPurchase.room_id == room.id).all()
 
     purchases_by_team: dict[int, list[AuctionPurchase]] = {t.id: [] for t in teams}
@@ -318,6 +636,8 @@ def evaluate_room(db: Session, room: AuctionRoom, weights: Optional[dict] = None
             stat = sp.stats
             perf = score_player_performance(sp, stat)
             total_spent += pur.price
+            hb_team = team_by_id.get(pur.highest_bidding_team_id) if pur.highest_bidding_team_id else None
+            rtm_team = team_by_id.get(pur.rtm_claiming_team_id) if pur.rtm_claiming_team_id else None
             item = {
                 "purchase_id": pur.id,
                 "season_player_id": sp.id,
@@ -333,12 +653,15 @@ def evaluate_room(db: Session, room: AuctionRoom, weights: Optional[dict] = None
                 "death_bowler": sp.death_bowler,
                 "price": round(pur.price, 2),
                 "acquisition_type": pur.acquisition_type,
+                "highest_bidding_team_code": hb_team.historical_code if hb_team else team.historical_code,
+                "rtm_claiming_team_code": rtm_team.historical_code if rtm_team else None,
                 "team_code": team.historical_code,
                 "team_name": team.historical_name,
                 "perf_score": perf["score"],
                 "rated": perf["rated"],
                 "bat_score": perf["bat_score"],
                 "bowl_score": perf["bowl_score"],
+                "reliability": perf["reliability"],
                 "stat_note": perf["note"],
                 "stats": {
                     "matches": stat.matches if stat else None,
@@ -357,7 +680,6 @@ def evaluate_room(db: Session, room: AuctionRoom, weights: Optional[dict] = None
 
         xi, impact_sub = select_best_playing_xi(items, rule)
         xi_rated = [x["perf_score"] for x in xi if x["perf_score"] is not None]
-        # Score based on best XI quality scaled by XI completeness (so tiny squads can't beat full 11s)
         if xi_rated:
             xi_completeness = min(1.0, len(xi) / 11.0)
             avg_xi = sum(xi_rated) / len(xi_rated)
@@ -367,9 +689,22 @@ def evaluate_room(db: Session, room: AuctionRoom, weights: Optional[dict] = None
 
         balance_score, balance_breakdown = compute_balance_score(items, rule)
         depth_score = compute_depth_score(items, xi, room.effective_min_squad)
-        weaknesses = analyze_squad_weaknesses(items, rule)
+        auction_eff_score, retained_core_score, gaps_filled = compute_auction_efficiency(items, rule.currency)
+        strengths, weaknesses = analyze_squad_strengths_and_weaknesses(items, rule, room.effective_min_squad)
 
-        total_score = round(w_perf * perf_score + w_bal * balance_score + w_dep * depth_score, 2)
+        # Department scores for multi-factor evaluation & scenarios
+        bat_vals = [x["bat_score"] or x["perf_score"] for x in xi if x["role"] in ("BAT", "WK", "AR") and (x["bat_score"] or x["perf_score"]) is not None]
+        bowl_vals = [x["bowl_score"] or x["perf_score"] for x in xi if x["role"] in ("BOWL", "AR") and (x["bowl_score"] or x["perf_score"]) is not None]
+        batting_score = round(sum(bat_vals) / len(bat_vals), 2) if bat_vals else 0.0
+        bowling_score = round(sum(bowl_vals) / len(bowl_vals), 2) if bowl_vals else 0.0
+        ar_count = sum(1 for x in items if x["role"] == "AR")
+        wk_count = sum(1 for x in items if x["role"] == "WK")
+        all_rounder_score = round(_clamp(ar_count * 40.0), 2)
+        wk_score = round(_clamp(wk_count * 60.0), 2)
+
+        # Holistic score blends weighted XI/balance/depth with auction efficiency so retained stars alone don't auto-win
+        base_weighted = w_perf * perf_score + w_bal * balance_score + w_dep * depth_score
+        total_score = round(0.80 * base_weighted + 0.20 * auction_eff_score, 2)
 
         evaluated_teams.append(
             {
@@ -385,6 +720,13 @@ def evaluate_room(db: Session, room: AuctionRoom, weights: Optional[dict] = None
                 "performance_score": perf_score,
                 "balance_score": balance_score,
                 "depth_score": depth_score,
+                "auction_efficiency_score": auction_eff_score,
+                "retained_core_score": retained_core_score,
+                "batting_score": batting_score,
+                "bowling_score": bowling_score,
+                "all_rounder_score": all_rounder_score,
+                "wk_score": wk_score,
+                "gaps_filled": gaps_filled,
                 "total_spent": round(total_spent, 2),
                 "remaining_purse": round(team.remaining_purse, 2),
                 "squad_size": len(items),
@@ -393,6 +735,7 @@ def evaluate_room(db: Session, room: AuctionRoom, weights: Optional[dict] = None
                 "impact_sub": impact_sub,
                 "squad": items,
                 "balance_breakdown": balance_breakdown,
+                "strengths": strengths,
                 "weaknesses": weaknesses,
                 "overseas_in_xi": sum(1 for x in xi if x["is_overseas"]),
                 "overseas_in_squad": sum(1 for x in items if x["is_overseas"]),
@@ -400,12 +743,36 @@ def evaluate_room(db: Session, room: AuctionRoom, weights: Optional[dict] = None
             }
         )
 
-    evaluated_teams.sort(key=lambda t: (t["total_score"], t["performance_score"], -t["total_spent"]), reverse=True)
+    evaluated_teams.sort(key=lambda t: (t["total_score"], t["auction_efficiency_score"], t["performance_score"]), reverse=True)
     for idx, t in enumerate(evaluated_teams, start=1):
         t["rank"] = idx
         t["is_champion"] = idx == 1
 
-    # Awards
+    # Pool summary for alternative suggestions
+    all_season_sps = db.query(SeasonPlayer).filter(SeasonPlayer.season_id == room.season_id).all()
+    pool_evals = []
+    for sp in all_season_sps:
+        p_eval = score_player_performance(sp, sp.stats)
+        pool_evals.append(
+            {
+                "season_player_id": sp.id,
+                "full_name": sp.player.full_name,
+                "role": sp.player.primary_role,
+                "base_price": sp.base_price,
+                "perf_score": p_eval["score"],
+            }
+        )
+
+    for t in evaluated_teams:
+        t["season_report"] = _build_team_season_report(t, pool_evals, room.season.year, rule)
+
+    scenario_analysis = _run_scenario_simulations(
+        evaluated_teams,
+        rule,
+        seed_str=f"{room.room_code}:{room.season.year}:{len(all_purchases)}",
+    )
+
+    # Awards (strictly distinguishing auction/RTM buys where appropriate)
     best_batter = max(
         (p for p in all_player_evals if p["role"] in ("BAT", "WK") and p["perf_score"] is not None),
         key=lambda p: (p["bat_score"] or p["perf_score"] or 0, p["stats"]["runs"] or 0),
@@ -423,7 +790,7 @@ def evaluate_room(db: Session, room: AuctionRoom, weights: Optional[dict] = None
     )
     most_expensive = max(all_player_evals, key=lambda p: p["price"], default=None)
     best_value = max(
-        (p for p in all_player_evals if p["perf_score"] is not None and p["price"] > 0),
+        (p for p in all_player_evals if p["perf_score"] is not None and p["price"] > 0 and p["acquisition_type"] != "retained"),
         key=lambda p: p["perf_score"] / (p["price"] ** 0.55),
         default=None,
     )
@@ -471,7 +838,8 @@ def evaluate_room(db: Session, room: AuctionRoom, weights: Optional[dict] = None
         "best_historical_stats_name": best_stats_team["name"] if best_stats_team else None,
         "disclaimer": (
             "Simulated auction rankings evaluate your drafted squads using actual corresponding-season "
-            "statistics and balance criteria. The simulated champion is NOT claimed to have won the real historical IPL tournament."
+            "statistics, auction efficiency, gap filling, and squad balance. Actual historical IPL standings are "
+            "shown separately and are never mixed with simulated projections."
         ),
     }
 
@@ -494,7 +862,10 @@ def evaluate_room(db: Session, room: AuctionRoom, weights: Optional[dict] = None
                 impact_sub_json=t["impact_sub"],
                 analysis_json={
                     "balance_breakdown": t["balance_breakdown"],
+                    "strengths": t["strengths"],
                     "weaknesses": t["weaknesses"],
+                    "auction_efficiency_score": t["auction_efficiency_score"],
+                    "retained_core_score": t["retained_core_score"],
                     "squad": t["squad"],
                     "rated_players_count": t["rated_players_count"],
                     "overseas_in_xi": t["overseas_in_xi"],
@@ -516,4 +887,6 @@ def evaluate_room(db: Session, room: AuctionRoom, weights: Optional[dict] = None
         "rankings": evaluated_teams,
         "awards": awards,
         "distinctions": distinctions,
+        "scenario_analysis": scenario_analysis,
+        "actual_season_standings": ACTUAL_SEASON_RECORDS.get(room.season.year),
     }

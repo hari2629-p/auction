@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.config import DEFAULT_RTM_TIMER_SECONDS
 from app.db.models import (
+    AuctionParticipant,
     AuctionPurchase,
     AuctionRoom,
     AuctionRule,
@@ -21,7 +22,7 @@ from app.db.models import (
     Retention,
     SeasonPlayer,
 )
-from app.services.ai_engine import PERSONALITY_LABELS
+from app.services.ai_engine import PERSONALITY_LABELS, complete_all_squads_by_ai
 from app.services.evaluation_engine import evaluate_room
 from app.services.rule_engine import (
     find_rtm_eligible_team,
@@ -131,7 +132,7 @@ def apply_retentions_to_room(db: Session, room: AuctionRoom) -> list[dict]:
 
 
 def build_lot_queue(db: Session, room: AuctionRoom) -> list[int]:
-    """Return dynamically shuffled season_player_ids grouped by marquee tier so every auction feels fresh."""
+    """Return reproducibly shuffled season_player_ids within each historical auction set."""
     import random
 
     acquired_ids = {
@@ -148,15 +149,24 @@ def build_lot_queue(db: Session, room: AuctionRoom) -> list[int]:
         .all()
     )
     eligible = [sp for sp in players if sp.id not in acquired_ids]
-    marquee = [sp.id for sp in eligible if "marquee" in (sp.lot_set or "").lower()]
-    mid_tier = [sp.id for sp in eligible if "marquee" not in (sp.lot_set or "").lower() and "uncapped" not in (sp.lot_set or "").lower()]
-    uncapped = [sp.id for sp in eligible if "uncapped" in (sp.lot_set or "").lower()]
+
+    # Preserve official set/category order while randomizing within each set using room seed
+    sets_in_order: list[str] = []
+    grouped: dict[str, list[int]] = {}
+    for sp in eligible:
+        set_key = sp.lot_set or "General"
+        if set_key not in grouped:
+            grouped[set_key] = []
+            sets_in_order.append(set_key)
+        grouped[set_key].append(sp.id)
 
     rng = random.Random(f"{room.id}:{room.room_code}")
-    rng.shuffle(marquee)
-    rng.shuffle(mid_tier)
-    rng.shuffle(uncapped)
-    return marquee + mid_tier + uncapped
+    queue: list[int] = []
+    for set_key in sets_in_order:
+        bucket = grouped[set_key]
+        rng.shuffle(bucket)
+        queue.extend(bucket)
+    return queue
 
 
 def start_auction(db: Session, room: AuctionRoom) -> AuctionRoom:
@@ -200,6 +210,8 @@ def open_current_lot(db: Session, room: AuctionRoom) -> Optional[SeasonPlayer]:
     room.current_season_player_id = sp.id
     room.current_bid = None
     room.current_bidder_auction_team_id = None
+    room.final_winner_auction_team_id = None
+    room.skipped_participant_ids_json = []
     room.rtm_eligible_auction_team_id = None
     room.rtm_original_bid = None
     room.rtm_counter_bid = None
@@ -272,6 +284,8 @@ def _finalize_sale(
     winner: AuctionTeam,
     price: float,
     acquisition_type: str = "auction",
+    highest_bidder: Optional[AuctionTeam] = None,
+    rtm_claimer: Optional[AuctionTeam] = None,
 ) -> None:
     rule: AuctionRule = room.season.rules
     # Guard against double-purchase at application layer in addition to DB unique constraint
@@ -283,6 +297,7 @@ def _finalize_sale(
     if existing:
         return
 
+    highest_team = highest_bidder or winner
     db.add(
         AuctionPurchase(
             room_id=room.id,
@@ -291,10 +306,15 @@ def _finalize_sale(
             player_id=sp.player_id,
             price=round(price, 2),
             acquisition_type=acquisition_type,
+            highest_bidding_team_id=highest_team.id,
+            rtm_claiming_team_id=rtm_claimer.id if rtm_claimer else None,
             round_number=room.round_number,
         )
     )
     winner.remaining_purse = round(max(0.0, winner.remaining_purse - price), 2)
+    room.final_winner_auction_team_id = winner.id
+    # Ensure current_bidder_auction_team_id also reflects the final acquiring team (never stale Team A on RTM)
+    room.current_bidder_auction_team_id = winner.id
     room.lot_phase = "sold"
     room.timer_ends_at = utcnow() + timedelta(seconds=3.0)
     label = "via RTM!" if acquisition_type == "rtm" else "SOLD!"
@@ -302,7 +322,13 @@ def _finalize_sale(
         room,
         "sold",
         f"{sp.player.full_name} {label} → {winner.historical_code} for {format_money(price, rule.currency)}",
-        {"team_code": winner.historical_code, "price": price, "acquisition_type": acquisition_type},
+        {
+            "team_code": winner.historical_code,
+            "highest_bidding_team_code": highest_team.historical_code,
+            "rtm_claiming_team_code": rtm_claimer.historical_code if rtm_claimer else None,
+            "price": price,
+            "acquisition_type": acquisition_type,
+        },
     )
 
 
@@ -428,7 +454,7 @@ def resolve_rtm_decision(
             is_ai=is_ai,
         )
     )
-    _finalize_sale(db, room, sp, team, current_price, "rtm")
+    _finalize_sale(db, room, sp, team, current_price, "rtm", highest_bidder=winner, rtm_claimer=team)
     db.commit()
     return True, f"RTM exercised by {team.historical_code}."
 
@@ -456,7 +482,7 @@ def resolve_rtm_counter(
         # Pass on raising -> RTM team gets player at original bid
         rtm_team.rtm_cards_remaining = max(0, rtm_team.rtm_cards_remaining - 1)
         append_event(room, "rtm_pass", f"{winning_team.historical_code} holds final bid; {rtm_team.historical_code} claims {sp.player.full_name} via RTM.")
-        _finalize_sale(db, room, sp, rtm_team, float(room.current_bid or sp.base_price), "rtm")
+        _finalize_sale(db, room, sp, rtm_team, float(room.current_bid or sp.base_price), "rtm", highest_bidder=winning_team, rtm_claimer=rtm_team)
         db.commit()
         return True, "Counter-bid passed; RTM team acquires player."
 
@@ -545,6 +571,230 @@ def complete_auction(db: Session, room: AuctionRoom) -> str:
     return "completed"
 
 
+def all_humans_skipped(db: Session, room: AuctionRoom) -> bool:
+    """Return True if every active connected human franchise owner has skipped the current lot."""
+    active_human_pids = {
+        t.participant_id
+        for t in room.auction_teams
+        if not t.is_ai and not t.is_disconnected_ai_takeover and t.participant_id is not None
+    }
+    if not active_human_pids:
+        return True
+    skipped = set(room.skipped_participant_ids_json or [])
+    return active_human_pids.issubset(skipped)
+
+
+def skip_player(db: Session, room: AuctionRoom, participant: AuctionParticipant) -> tuple[bool, str, bool]:
+    """Record a human participant's decision to skip the current player."""
+    if room.status != "live" or room.lot_phase != "bidding" or not room.current_season_player_id:
+        return False, "No active bidding lot to skip.", False
+
+    skipped = list(room.skipped_participant_ids_json or [])
+    if participant.id not in skipped:
+        skipped.append(participant.id)
+        room.skipped_participant_ids_json = skipped
+        team = next((t for t in room.auction_teams if t.participant_id == participant.id), None)
+        label = team.historical_code if team else participant.display_name
+        append_event(room, "skip", f"{label} skipped this player.", {"participant_id": participant.id})
+        db.commit()
+
+    all_skipped = all_humans_skipped(db, room)
+    return True, "Player skipped", all_skipped
+
+
+def _execute_skip_entire_auction(db: Session, room: AuctionRoom) -> dict:
+    """Run AI squad completion for all franchises and finalize the auction."""
+    if room.status == "lobby":
+        apply_retentions_to_room(db, room)
+        queue = build_lot_queue(db, room)
+        room.lot_queue_json = queue
+        room.effective_min_squad = 15
+        room.effective_max_squad = max(15, room.season.rules.max_squad_size)
+        room.started_at = utcnow()
+    else:
+        queue = list(room.lot_queue_json or [])
+
+    acquired_ids = {
+        p.season_player_id
+        for p in db.query(AuctionPurchase).filter(AuctionPurchase.room_id == room.id).all()
+    }
+    remaining_ids = [sp_id for sp_id in queue[room.current_lot_index :] if sp_id not in acquired_ids]
+    for sp_id in list(room.unsold_ids_json or []):
+        if sp_id not in acquired_ids and sp_id not in remaining_ids:
+            remaining_ids.append(sp_id)
+
+    sp_map = {
+        sp.id: sp
+        for sp in db.query(SeasonPlayer).filter(SeasonPlayer.id.in_(remaining_ids)).all()
+    } if remaining_ids else {}
+    eligible_players = [sp_map[sid] for sid in remaining_ids if sid in sp_map]
+
+    def _record_ai_auto_purchase(
+        db: Session,
+        room: AuctionRoom,
+        sp: SeasonPlayer,
+        winner: AuctionTeam,
+        price: float,
+        acquisition_type: str,
+        highest_bidder: Optional[AuctionTeam],
+        rtm_claimer: Optional[AuctionTeam],
+    ) -> None:
+        existing = (
+            db.query(AuctionPurchase)
+            .filter(AuctionPurchase.room_id == room.id, AuctionPurchase.season_player_id == sp.id)
+            .first()
+        )
+        if existing:
+            return
+        db.add(
+            AuctionPurchase(
+                room_id=room.id,
+                auction_team_id=winner.id,
+                season_player_id=sp.id,
+                player_id=sp.player_id,
+                price=round(price, 2),
+                acquisition_type=acquisition_type,
+                highest_bidding_team_id=(highest_bidder.id if highest_bidder else winner.id),
+                rtm_claiming_team_id=(rtm_claimer.id if rtm_claimer else None),
+                round_number=room.round_number,
+            )
+        )
+        winner.remaining_purse = round(max(0.0, winner.remaining_purse - price), 2)
+        db.flush()
+
+    progress = complete_all_squads_by_ai(
+        db=db,
+        room=room,
+        rule=room.season.rules,
+        eligible_players=eligible_players,
+        apply_rtm_fn=find_rtm_eligible_team,
+        record_purchase_fn=_record_ai_auto_purchase,
+    )
+    room.ai_completion_progress_json = progress
+    room.skip_auction_vote_json = {
+        **(room.skip_auction_vote_json or {}),
+        "active": False,
+        "status": "approved",
+    }
+    append_event(
+        room,
+        "system",
+        f"Skip Entire Auction approved unanimously. AI completed {progress['total_added']} player acquisitions across {progress['total_teams']} franchises.",
+    )
+    complete_auction(db, room)
+    return progress
+
+
+def initiate_skip_entire_auction(db: Session, room: AuctionRoom, participant: AuctionParticipant) -> tuple[bool, str, bool]:
+    """Host initiates a Skip Entire Auction vote. Never assumes consent for disconnected users."""
+    if not participant.is_host:
+        return False, "Only the room host can initiate Skip Entire Auction.", False
+    if room.status == "completed":
+        return False, "Auction is already completed.", False
+
+    connected_humans = [p for p in room.participants if p.is_connected]
+    if not connected_humans:
+        return False, "No connected human participants found.", False
+
+    # If host is the only connected human AND no disconnected humans exist (or only active human), still require unanimous connected consent
+    disconnected_humans = [p for p in room.participants if not p.is_connected]
+    if disconnected_humans:
+        return False, "Cannot skip entire auction while a human participant is disconnected (consent cannot be assumed).", False
+
+    votes = {str(participant.id): "agree"}
+    if len(connected_humans) == 1:
+        room.skip_auction_vote_json = {
+            "active": False,
+            "initiated_by": participant.id,
+            "expires_at": utcnow().isoformat(),
+            "votes": votes,
+            "status": "approved",
+        }
+        _execute_skip_entire_auction(db, room)
+        return True, "Skip Entire Auction approved and completed.", True
+
+    expires_at = (utcnow() + timedelta(seconds=45)).isoformat()
+    room.skip_auction_vote_json = {
+        "active": True,
+        "initiated_by": participant.id,
+        "expires_at": expires_at,
+        "votes": votes,
+        "status": "voting",
+    }
+    append_event(room, "system", f"Host {participant.display_name} initiated a Skip Entire Auction vote (requires unanimous approval).")
+    db.commit()
+    return True, "Skip Entire Auction vote started.", False
+
+
+def vote_skip_entire_auction(db: Session, room: AuctionRoom, participant: AuctionParticipant, agree: bool) -> tuple[bool, str, bool]:
+    """Record a participant's explicit agree/reject vote for Skip Entire Auction."""
+    vote_state = dict(room.skip_auction_vote_json or {})
+    if not vote_state.get("active") or vote_state.get("status") != "voting":
+        return False, "No Skip Entire Auction vote is currently active.", False
+
+    votes = dict(vote_state.get("votes") or {})
+    if not agree:
+        votes[str(participant.id)] = "reject"
+        vote_state["votes"] = votes
+        vote_state["active"] = False
+        vote_state["status"] = "cancelled"
+        room.skip_auction_vote_json = vote_state
+        append_event(room, "system", f"Skip Entire Auction cancelled — {participant.display_name} rejected.")
+        db.commit()
+        return True, "Vote rejected; Skip Entire Auction cancelled.", False
+
+    votes[str(participant.id)] = "agree"
+    vote_state["votes"] = votes
+
+    # Never assume consent for disconnected participants
+    if any(not p.is_connected for p in room.participants):
+        vote_state["active"] = False
+        vote_state["status"] = "cancelled"
+        room.skip_auction_vote_json = vote_state
+        append_event(room, "system", "Skip Entire Auction cancelled because a participant disconnected.")
+        db.commit()
+        return True, "Cancelled due to disconnected participant.", False
+
+    all_agreed = all(votes.get(str(p.id)) == "agree" for p in room.participants)
+    if all_agreed:
+        room.skip_auction_vote_json = {**vote_state, "active": False, "status": "approved"}
+        _execute_skip_entire_auction(db, room)
+        return True, "Unanimous approval! AI squad completion finished.", True
+
+    room.skip_auction_vote_json = vote_state
+    db.commit()
+    return True, "Vote recorded.", False
+
+
+def check_skip_vote_timeout(db: Session, room: AuctionRoom) -> bool:
+    """Cancel active Skip Entire Auction vote if expired or if any participant disconnected."""
+    vote_state = dict(room.skip_auction_vote_json or {})
+    if not vote_state.get("active") or vote_state.get("status") != "voting":
+        return False
+
+    disconnected = any(not p.is_connected for p in room.participants)
+    exp_raw = vote_state.get("expires_at")
+    expired = False
+    if exp_raw:
+        try:
+            exp_dt = datetime.fromisoformat(exp_raw)
+            if exp_dt.tzinfo is None:
+                exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+            expired = utcnow() >= exp_dt
+        except ValueError:
+            expired = True
+
+    if disconnected or expired:
+        vote_state["active"] = False
+        vote_state["status"] = "cancelled"
+        room.skip_auction_vote_json = vote_state
+        reason = "a participant disconnected" if disconnected else "vote timed out without unanimous approval"
+        append_event(room, "system", f"Skip Entire Auction cancelled ({reason}).")
+        db.commit()
+        return True
+    return False
+
+
 def pause_auction(db: Session, room: AuctionRoom) -> None:
     if room.status != "live":
         return
@@ -616,12 +866,15 @@ def serialize_room_state(db: Session, room: AuctionRoom) -> dict:
     participants = sorted(room.participants, key=lambda p: p.joined_at)
     teams = sorted(room.auction_teams, key=lambda t: t.id)
 
+    team_by_id = {t.id: t for t in teams}
     all_purchases = db.query(AuctionPurchase).filter(AuctionPurchase.room_id == room.id).all()
     purchases_by_team: dict[int, list[dict]] = {t.id: [] for t in teams}
     for pur in all_purchases:
         sp = pur.season_player
         pl = pur.player
         st = sp.stats
+        hb_team = team_by_id.get(pur.highest_bidding_team_id) if pur.highest_bidding_team_id else None
+        rtm_team = team_by_id.get(pur.rtm_claiming_team_id) if pur.rtm_claiming_team_id else None
         purchases_by_team.setdefault(pur.auction_team_id, []).append(
             {
                 "id": pur.id,
@@ -638,6 +891,8 @@ def serialize_room_state(db: Session, room: AuctionRoom) -> dict:
                 "death_bowler": sp.death_bowler,
                 "price": round(pur.price, 2),
                 "acquisition_type": pur.acquisition_type,
+                "highest_bidding_team_code": hb_team.historical_code if hb_team else None,
+                "rtm_claiming_team_code": rtm_team.historical_code if rtm_team else None,
                 "stats_available": bool(st and st.stats_available),
             }
         )
@@ -704,6 +959,7 @@ def serialize_room_state(db: Session, room: AuctionRoom) -> dict:
                 "next_valid_bid": next_bid,
                 "current_bid": round(room.current_bid, 2) if room.current_bid is not None else None,
                 "current_bidder_team_id": room.current_bidder_auction_team_id,
+                "final_winner_team_id": room.final_winner_auction_team_id,
                 "rtm_eligible_auction_team_id": room.rtm_eligible_auction_team_id,
                 "rtm_original_bid": room.rtm_original_bid,
                 "rtm_counter_bid": room.rtm_counter_bid,
@@ -812,6 +1068,57 @@ def serialize_room_state(db: Session, room: AuctionRoom) -> dict:
                 }
             )
 
+    skipped_pids = list(room.skipped_participant_ids_json or [])
+    skipped_set = set(skipped_pids)
+    skipped_team_codes = [t.historical_code for t in teams if t.participant_id in skipped_set]
+    humans_skipped = all_humans_skipped(db, room)
+
+    skipped_pids = list(room.skipped_participant_ids_json or [])
+    skipped_set = set(skipped_pids)
+    skipped_team_codes = [t.historical_code for t in teams if t.participant_id in skipped_set]
+    humans_skipped = all_humans_skipped(db, room)
+
+    # Current set name and remaining count in that set
+    current_set_name = current_lot["lot_set"] if current_lot else None
+    current_set_remaining = 0
+    if current_set_name and queue:
+        rem_ids = queue[room.current_lot_index :]
+        if rem_ids:
+            rem_sps = db.query(SeasonPlayer.lot_set).filter(SeasonPlayer.id.in_(rem_ids)).all()
+            current_set_remaining = sum(1 for (ls,) in rem_sps if ls == current_set_name)
+
+    # Dynamic player-pool summary for Lobby Auction Manual
+    all_eligible = (
+        db.query(SeasonPlayer)
+        .filter(SeasonPlayer.season_id == room.season_id, SeasonPlayer.is_auction_eligible == True)  # noqa: E712
+        .all()
+    )
+    role_counts = {"BAT": 0, "BOWL": 0, "AR": 0, "WK": 0}
+    base_price_dist: dict[str, int] = {}
+    sets_summary: dict[str, int] = {}
+    domestic_cnt = 0
+    overseas_cnt = 0
+    for sp_item in all_eligible:
+        r = sp_item.player.primary_role
+        role_counts[r] = role_counts.get(r, 0) + 1
+        if sp_item.player.is_overseas:
+            overseas_cnt += 1
+        else:
+            domestic_cnt += 1
+        bp_key = format_money(sp_item.base_price, rule.currency)
+        base_price_dist[bp_key] = base_price_dist.get(bp_key, 0) + 1
+        sk = sp_item.lot_set or "General"
+        sets_summary[sk] = sets_summary.get(sk, 0) + 1
+
+    pool_summary = {
+        "total_players": len(all_eligible),
+        "domestic_players": domestic_cnt,
+        "overseas_players": overseas_cnt,
+        "roles": role_counts,
+        "base_price_distribution": base_price_dist,
+        "sets": [{"name": k, "count": v} for k, v in sets_summary.items()],
+    }
+
     return {
         "id": room.id,
         "room_code": room.room_code,
@@ -870,12 +1177,21 @@ def serialize_room_state(db: Session, room: AuctionRoom) -> dict:
             "current_lot_index": room.current_lot_index,
             "total_lots": len(room.lot_queue_json or []),
             "unsold_count": len(room.unsold_ids_json or []),
+            "skipped_participant_ids": skipped_pids,
+            "skipped_team_codes": skipped_team_codes,
+            "all_humans_skipped": humans_skipped,
+            "current_set_name": current_set_name,
+            "current_set_remaining": current_set_remaining,
+            "skip_auction_vote": room.skip_auction_vote_json or {},
+            "ai_completion_progress": room.ai_completion_progress_json or {},
+            "lineups_locked": bool(room.lineups_locked),
             "timer_seconds_remaining": remaining_sec,
             "auctioneer_call": auctioneer_call,
             "current_lot": current_lot,
             "recent_bids": recent_bids,
             "upcoming_lots": upcoming_lots,
         },
+        "pool_summary": pool_summary,
         "events": list(room.event_log_json or [])[-30:],
         "server_time": utcnow().isoformat(),
     }

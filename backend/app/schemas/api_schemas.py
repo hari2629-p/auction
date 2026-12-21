@@ -46,6 +46,11 @@ class HostActionRequest(BaseModel):
     force: bool = False
 
 
+class SkipEntireVoteRequest(BaseModel):
+    session_token: str
+    agree: bool
+
+
 class BidRequest(BaseModel):
     session_token: str
     amount: Optional[float] = None
@@ -65,3 +70,26 @@ class ReweightResultsRequest(BaseModel):
     performance: float = Field(default=0.50, ge=0.0, le=1.0)
     balance: float = Field(default=0.30, ge=0.0, le=1.0)
     depth: float = Field(default=0.20, ge=0.0, le=1.0)
+
+
+class SubmitLineupRequest(BaseModel):
+    session_token: str
+    auction_team_id: int
+    player_ids: list[int]
+    captain_id: int
+    vice_captain_id: int
+    wicketkeeper_id: Optional[int] = None
+    primary_bowlers: Optional[list[int]] = None
+    secondary_bowlers: Optional[list[int]] = None
+
+
+class AutoLineupRequest(BaseModel):
+    session_token: str
+    auction_team_id: int
+    strategy: Optional[str] = None
+
+
+class SimulateTournamentRequest(BaseModel):
+    session_token: Optional[str] = None
+    num_simulations: int = Field(default=30, ge=1, le=100)
+    seed: Optional[str] = None

@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Bot, Check, Copy, Crown, Play, Shield, UserCheck, Users, Eye } from "lucide-react";
+import { BookOpen, Bot, Check, Copy, Crown, FastForward, Play, Shield, UserCheck, Users, Eye } from "lucide-react";
 import { api } from "../api";
 import { formatMoney } from "../lib/format";
 import type { AppScreen, RoomState } from "../types";
@@ -86,18 +86,35 @@ export const LobbyRoomPage: React.FC<LobbyRoomPageProps> = ({
           )}
 
           {room.status === "lobby" && isHost && (
-            <button
-              disabled={busy}
-              onClick={() =>
-                runAction(
-                  () => api.startAuction(room.room_code, sessionToken),
-                  () => onNavigate("auction")
-                )
-              }
-              className="gold-btn flex items-center gap-2 px-6"
-            >
-              <Play className="w-4 h-4 fill-current" /> Start Auction
-            </button>
+            <>
+              <button
+                disabled={busy}
+                onClick={() =>
+                  runAction(
+                    () => api.startAuction(room.room_code, sessionToken),
+                    () => onNavigate("auction")
+                  )
+                }
+                className="gold-btn flex items-center gap-2 px-6"
+              >
+                <Play className="w-4 h-4 fill-current" /> Start Auction
+              </button>
+              <button
+                disabled={busy || Boolean(room.auction.skip_auction_vote?.active)}
+                onClick={() =>
+                  runAction(
+                    () => api.initiateSkipEntireAuction(room.room_code, sessionToken),
+                    () => {
+                      if (room.participants.length <= 1) onNavigate("results");
+                    }
+                  )
+                }
+                className="secondary-btn flex items-center gap-1.5 text-xs border-indigo-500/40 text-indigo-300"
+                title="Initiate unanimous vote to let AI complete all squads"
+              >
+                <FastForward className="w-3.5 h-3.5" /> Skip Entire Auction
+              </button>
+            </>
           )}
 
           {room.status !== "lobby" && (
@@ -111,6 +128,59 @@ export const LobbyRoomPage: React.FC<LobbyRoomPageProps> = ({
       {error && (
         <div className="bg-rose-500/15 border border-rose-500/40 text-rose-200 px-4 py-3 rounded-lg text-sm">
           {error}
+        </div>
+      )}
+
+      {/* Unanimous Skip Entire Auction Vote Banner */}
+      {room.auction.skip_auction_vote?.active && (
+        <div className="broadcast-panel p-4 border border-indigo-500/50 bg-indigo-500/10 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-bold uppercase tracking-widest text-indigo-300">
+                Skip Entire Auction Vote — Unanimous Consent Required
+              </div>
+              <p className="text-xs text-slate-300 mt-0.5">
+                Host initiated automatic AI squad completion. Every connected human participant must agree.
+              </p>
+            </div>
+            {me && !room.auction.skip_auction_vote?.votes?.[String(me.id)] && (
+              <div className="flex gap-2">
+                <button
+                  disabled={busy}
+                  onClick={() => runAction(() => api.voteSkipEntireAuction(room.room_code, sessionToken, true))}
+                  className="gold-btn text-xs px-4 py-2"
+                >
+                  Agree &amp; Skip
+                </button>
+                <button
+                  disabled={busy}
+                  onClick={() => runAction(() => api.voteSkipEntireAuction(room.room_code, sessionToken, false))}
+                  className="secondary-btn text-xs px-4 py-2 border-rose-500/50 text-rose-200"
+                >
+                  Reject
+                </button>
+              </div>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-2 text-xs">
+            {room.participants.map((p) => {
+              const v = room.auction.skip_auction_vote?.votes?.[String(p.id)];
+              return (
+                <span
+                  key={p.id}
+                  className={`px-2.5 py-1 rounded border ${
+                    v === "agree"
+                      ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+                      : v === "reject"
+                      ? "bg-rose-500/15 border-rose-500/40 text-rose-300"
+                      : "bg-slate-900 border-slate-700 text-slate-300"
+                  }`}
+                >
+                  {p.display_name}: {v ? v.toUpperCase() : p.is_connected ? "PENDING" : "DISCONNECTED"}
+                </span>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -342,6 +412,57 @@ export const LobbyRoomPage: React.FC<LobbyRoomPageProps> = ({
             <div className="pt-2 border-t border-slate-800 text-[11px] text-slate-400 leading-relaxed">
               {room.rules.special_notes}
             </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Auction Manual / How This Auction Works */}
+      <div className="broadcast-panel p-6 space-y-5">
+        <div className="flex items-center gap-2 text-amber-400 font-display font-bold text-2xl">
+          <BookOpen className="w-5 h-5" /> Auction Manual — IPL {room.season.year}
+        </div>
+        <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+          <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-4 space-y-2">
+            <div className="font-semibold text-amber-300 uppercase tracking-wider text-[11px]">1. Auction Basics</div>
+            <ul className="space-y-1 text-slate-300 list-disc pl-4">
+              <li>Players enter in historical sets; each lot opens at its verified base price.</li>
+              <li>Bids follow season increment tiers and reset the {room.settings.bid_timer_seconds}s countdown.</li>
+              <li>If nobody bids (or all humans skip and no AI bids), the player goes UNSOLD and returns in Round 2.</li>
+              <li>Use <strong>Skip Player</strong> to pass on a lot without blocking other human or AI bidders.</li>
+            </ul>
+          </div>
+
+          <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-4 space-y-2">
+            <div className="font-semibold text-sky-300 uppercase tracking-wider text-[11px]">2. Season Rules (IPL {room.season.year})</div>
+            <ul className="space-y-1 text-slate-300 list-disc pl-4">
+              <li>Initial Purse: <strong className="text-white">{formatMoney(room.rules.total_purse, room.rules.currency)}</strong></li>
+              <li>Squad Size: <strong className="text-white">{room.settings.effective_min_squad}–{room.settings.effective_max_squad}</strong> players</li>
+              <li>Overseas Squad Cap: <strong className="text-white">{room.rules.max_overseas_in_squad}</strong> · XI Limit: <strong className="text-white">{room.rules.max_overseas_in_xi}</strong></li>
+              <li>Retentions: <strong className="text-white">{room.settings.enable_retentions ? "Enabled" : "Disabled"}</strong></li>
+              <li>RTM: <strong className="text-white">{room.rules.rtm_enabled && room.settings.enable_rtm ? (room.rules.rtm_final_counter_bid_allowed ? "Enabled (with Final Counter-Bid)" : "Classic RTM") : "Disabled"}</strong></li>
+            </ul>
+          </div>
+
+          <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-4 space-y-2">
+            <div className="font-semibold text-emerald-300 uppercase tracking-wider text-[11px]">3. Player Pool Info</div>
+            {room.pool_summary ? (
+              <ul className="space-y-1 text-slate-300 list-disc pl-4">
+                <li>Total Eligible: <strong className="text-white">{room.pool_summary.total_players}</strong> ({room.pool_summary.domestic_players} Domestic / {room.pool_summary.overseas_players} Overseas)</li>
+                <li>BAT: <strong>{room.pool_summary.roles.BAT || 0}</strong> · BOWL: <strong>{room.pool_summary.roles.BOWL || 0}</strong> · AR: <strong>{room.pool_summary.roles.AR || 0}</strong> · WK: <strong>{room.pool_summary.roles.WK || 0}</strong></li>
+                <li>Auction Sets: <strong className="text-white">{room.pool_summary.sets.length}</strong> categories (randomized within each set per room)</li>
+              </ul>
+            ) : (
+              <p className="text-slate-400">Pool summary loads with room state.</p>
+            )}
+          </div>
+
+          <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-4 space-y-2">
+            <div className="font-semibold text-purple-300 uppercase tracking-wider text-[11px]">4. Strategy Guide</div>
+            <ul className="space-y-1 text-slate-300 list-disc pl-4">
+              <li>Keep enough purse reserved for your remaining minimum {room.settings.effective_min_squad} slots.</li>
+              <li>Track overseas slots ({room.rules.max_overseas_in_squad} squad / {room.rules.max_overseas_in_xi} XI) before bidding on foreign stars.</li>
+              <li>Balance openers, middle-order, finishers, WK, spin, powerplay, and death bowlers.</li>
+            </ul>
           </div>
         </div>
       </div>

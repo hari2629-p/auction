@@ -37,9 +37,31 @@ def init_db() -> None:
     # Lightweight additive column check for existing SQLite databases
     if engine.dialect.name == "sqlite":
         with engine.begin() as conn:
-            cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(auction_rooms)").fetchall()]
-            if cols and "hammer_mode" not in cols:
-                conn.exec_driver_sql("ALTER TABLE auction_rooms ADD COLUMN hammer_mode VARCHAR(16) NOT NULL DEFAULT 'auto'")
+            room_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(auction_rooms)").fetchall()]
+            if room_cols:
+                if "hammer_mode" not in room_cols:
+                    conn.exec_driver_sql("ALTER TABLE auction_rooms ADD COLUMN hammer_mode VARCHAR(16) NOT NULL DEFAULT 'auto'")
+                if "final_winner_auction_team_id" not in room_cols:
+                    conn.exec_driver_sql("ALTER TABLE auction_rooms ADD COLUMN final_winner_auction_team_id INTEGER")
+                if "skipped_participant_ids_json" not in room_cols:
+                    conn.exec_driver_sql("ALTER TABLE auction_rooms ADD COLUMN skipped_participant_ids_json JSON NOT NULL DEFAULT '[]'")
+                if "skip_auction_vote_json" not in room_cols:
+                    conn.exec_driver_sql("ALTER TABLE auction_rooms ADD COLUMN skip_auction_vote_json JSON NOT NULL DEFAULT '{}'")
+                if "ai_completion_progress_json" not in room_cols:
+                    conn.exec_driver_sql("ALTER TABLE auction_rooms ADD COLUMN ai_completion_progress_json JSON NOT NULL DEFAULT '{}'")
+                if "lineups_locked" not in room_cols:
+                    conn.exec_driver_sql("ALTER TABLE auction_rooms ADD COLUMN lineups_locked BOOLEAN NOT NULL DEFAULT 0")
+                if "tournament_sim_json" not in room_cols:
+                    conn.exec_driver_sql("ALTER TABLE auction_rooms ADD COLUMN tournament_sim_json JSON NOT NULL DEFAULT '{}'")
+            team_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(auction_teams)").fetchall()]
+            if team_cols and "submitted_xi_json" not in team_cols:
+                conn.exec_driver_sql("ALTER TABLE auction_teams ADD COLUMN submitted_xi_json JSON NOT NULL DEFAULT '{}'")
+            pur_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(auction_purchases)").fetchall()]
+            if pur_cols:
+                if "highest_bidding_team_id" not in pur_cols:
+                    conn.exec_driver_sql("ALTER TABLE auction_purchases ADD COLUMN highest_bidding_team_id INTEGER")
+                if "rtm_claiming_team_id" not in pur_cols:
+                    conn.exec_driver_sql("ALTER TABLE auction_purchases ADD COLUMN rtm_claiming_team_id INTEGER")
 
 
 def seed_all(db: Session) -> None:
@@ -170,8 +192,8 @@ def seed_all(db: Session) -> None:
                 db.flush()
 
             existing_stat = db.query(PlayerStat).filter(PlayerStat.season_player_id == sp.id).first()
+            sdict = pdata.get("stats")
             if not existing_stat:
-                sdict = pdata.get("stats")
                 if sdict is None:
                     db.add(
                         PlayerStat(
@@ -214,6 +236,29 @@ def seed_all(db: Session) -> None:
                             source_name=source_name,
                         )
                     )
+            elif sdict is not None:
+                existing_stat.matches = sdict.get("matches")
+                existing_stat.batting_innings = sdict.get("batting_innings")
+                existing_stat.runs = sdict.get("runs")
+                existing_stat.batting_average = sdict.get("batting_average")
+                existing_stat.strike_rate = sdict.get("strike_rate")
+                existing_stat.highest_score = sdict.get("highest_score")
+                existing_stat.fifties = sdict.get("fifties")
+                existing_stat.hundreds = sdict.get("hundreds")
+                existing_stat.fours = sdict.get("fours")
+                existing_stat.sixes = sdict.get("sixes")
+                existing_stat.overs = sdict.get("overs")
+                existing_stat.wickets = sdict.get("wickets")
+                existing_stat.economy = sdict.get("economy")
+                existing_stat.bowling_average = sdict.get("bowling_average")
+                existing_stat.bowling_strike_rate = sdict.get("bowling_strike_rate")
+                existing_stat.best_bowling = sdict.get("best_bowling")
+                existing_stat.dot_balls = sdict.get("dot_balls")
+                existing_stat.catches = sdict.get("catches")
+                existing_stat.stumpings = sdict.get("stumpings")
+                existing_stat.is_verified = True
+                existing_stat.stats_available = True
+                existing_stat.source_name = source_name
 
         # Retentions
         for rdata in retentions_data:
