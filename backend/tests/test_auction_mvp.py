@@ -136,10 +136,21 @@ def test_2018_classic_rtm_and_purse_deduction(db):
     select_franchise(db, room, host, srh.id)
 
     start_auction(db, room)
-    # First non-retained 2018 lot is Kane Williamson (previous_team = SRH, rtm_eligible = True)
-    sp = db.query(SeasonPlayer).filter(SeasonPlayer.id == room.current_season_player_id).first()
-    assert sp.player.slug == "kane-williamson"
-    assert sp.rtm_eligible is True
+    # Find an RTM-eligible player whose previous team is SRH (e.g. Shikhar Dhawan or Rashid Khan)
+    srh_rtm_sp = (
+        db.query(SeasonPlayer)
+        .filter(
+            SeasonPlayer.season_id == room.season_id,
+            SeasonPlayer.previous_team_id == srh.team_id,
+            SeasonPlayer.rtm_eligible == True,  # noqa: E712
+            SeasonPlayer.is_auction_eligible == True,  # noqa: E712
+        )
+        .first()
+    )
+    assert srh_rtm_sp is not None
+    room.current_season_player_id = srh_rtm_sp.id
+    db.commit()
+    sp = srh_rtm_sp
 
     # CSK bids base price
     ok, msg, bid_amt = place_bid(db, room, csk)
@@ -176,9 +187,21 @@ def test_2025_rtm_final_counter_bid(db):
     select_franchise(db, room, host, dc.id)
 
     start_auction(db, room)
-    # First non-retained 2025 lot is Mitchell Marsh (previous_team = DC, rtm_eligible = True)
-    sp = db.query(SeasonPlayer).filter(SeasonPlayer.id == room.current_season_player_id).first()
-    assert sp.player.slug == "mitchell-marsh"
+    # Find an RTM-eligible player whose previous team is DC
+    dc_rtm_sp = (
+        db.query(SeasonPlayer)
+        .filter(
+            SeasonPlayer.season_id == room.season_id,
+            SeasonPlayer.previous_team_id == dc.team_id,
+            SeasonPlayer.rtm_eligible == True,  # noqa: E712
+            SeasonPlayer.is_auction_eligible == True,  # noqa: E712
+        )
+        .first()
+    )
+    assert dc_rtm_sp is not None
+    room.current_season_player_id = dc_rtm_sp.id
+    db.commit()
+    sp = dc_rtm_sp
 
     ok, _, bid1 = place_bid(db, room, mi)
     assert ok

@@ -48,6 +48,17 @@ export const AuctionRoomPage: React.FC<AuctionRoomPageProps> = ({
   const [lotBoard, setLotBoard] = useState<LotBoardItem[]>([]);
   const [lotFilter, setLotFilter] = useState<string>("all");
 
+  // Fun live prediction mini-game per lot
+  type PredChoice = "bargain" | "fair" | "war" | "unsold";
+  const [predictions, setPredictions] = useState<Record<number, PredChoice>>({});
+  const [predScore, setPredScore] = useState<{ correct: number; total: number; streak: number }>({
+    correct: 0,
+    total: 0,
+    streak: 0,
+  });
+  const [lastPredResult, setLastPredResult] = useState<{ lotId: number; won: boolean; label: string } | null>(null);
+  const scoredLotsRef = useRef<Set<number>>(new Set());
+
   const prevBidRef = useRef<number | null>(room.auction.current_lot?.current_bid ?? null);
   const prevPhaseRef = useRef<string>(room.auction.lot_phase);
 
@@ -81,6 +92,37 @@ export const AuctionRoomPage: React.FC<AuctionRoomPageProps> = ({
     prevBidRef.current = bidNow;
     prevPhaseRef.current = phaseNow;
   }, [room.auction.current_lot?.current_bid, room.auction.lot_phase, soundOn]);
+
+  // Score user's prediction when a lot closes (SOLD or UNSOLD)
+  useEffect(() => {
+    const curLot = room.auction.current_lot;
+    const phaseNow = room.auction.lot_phase;
+    if (!curLot || (phaseNow !== "sold" && phaseNow !== "unsold")) return;
+    if (scoredLotsRef.current.has(curLot.season_player_id)) return;
+
+    const choice = predictions[curLot.season_player_id];
+    if (!choice) return;
+    scoredLotsRef.current.add(curLot.season_player_id);
+
+    let actual: PredChoice = "unsold";
+    if (phaseNow === "sold" && curLot.current_bid !== null) {
+      const ratio = curLot.current_bid / Math.max(1, curLot.base_price);
+      actual = ratio >= 4 ? "war" : ratio >= 2 ? "fair" : "bargain";
+    }
+    const won = choice === actual;
+    setPredScore((prev) => ({
+      correct: prev.correct + (won ? 1 : 0),
+      total: prev.total + 1,
+      streak: won ? prev.streak + 1 : 0,
+    }));
+    const labels: Record<PredChoice, string> = {
+      bargain: "Bargain (<2x Base)",
+      fair: "Fair Value (2x–4x)",
+      war: "Bidding War (4x+)",
+      unsold: "Unsold",
+    };
+    setLastPredResult({ lotId: curLot.season_player_id, won, label: labels[actual] });
+  }, [room.auction.current_lot, room.auction.lot_phase, predictions]);
 
   useEffect(() => {
     if (room.status === "completed") {
@@ -202,6 +244,12 @@ export const AuctionRoomPage: React.FC<AuctionRoomPageProps> = ({
           >
             {room.status}
           </span>
+          {predScore.total > 0 && (
+            <span className="px-2 py-0.5 rounded bg-indigo-500/15 border border-indigo-400/35 text-indigo-200 font-semibold">
+              🎯 {predScore.correct}/{predScore.total}
+              {predScore.streak >= 2 ? ` · 🔥${predScore.streak}` : ""}
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -476,6 +524,83 @@ export const AuctionRoomPage: React.FC<AuctionRoomPageProps> = ({
                     ) : (
                       <div className="text-xs text-slate-400">
                         Verified season stats unavailable for this player (flagged as unrated).
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Live Auction Forecast & Fun Prediction Mini-Game */}
+                {lot.forecast && (
+                  <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3.5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[11px] uppercase tracking-wider text-indigo-300 font-semibold">
+                          Market Forecast:
+                        </span>
+                        <span className="font-mono font-bold text-white">
+                          {formatMoney(lot.forecast.predicted_min, room.rules.currency)} –{" "}
+                          {formatMoney(lot.forecast.predicted_max, room.rules.currency)}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                            lot.forecast.demand_level === "Hot"
+                              ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
+                              : lot.forecast.demand_level === "Moderate"
+                              ? "bg-amber-400/20 text-amber-300 border border-amber-400/40"
+                              : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                          }`}
+                        >
+                          {lot.forecast.demand_level} Demand
+                        </span>
+                      </div>
+
+                      {lot.forecast.contenders.length > 0 && (
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[10px] uppercase text-slate-400">Likely Suitors:</span>
+                          {lot.forecast.contenders.map((c) => (
+                            <span
+                              key={c.code}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px]"
+                              title={c.reason}
+                            >
+                              <span className="w-2 h-2 rounded-full" style={{ backgroundColor: c.primary_color }} />
+                              <strong className="text-white">{c.code}</strong>
+                              <span className="text-slate-400">({c.reason})</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {phase === "bidding" && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-800/80 text-[11px]">
+                        <span className="text-slate-400 mr-1">🎯 Your Call:</span>
+                        {(
+                          [
+                            { id: "bargain", label: "Bargain (<2x)" },
+                            { id: "fair", label: "Fair (2x–4x)" },
+                            { id: "war", label: "Bidding War (4x+)" },
+                            { id: "unsold", label: "Unsold" },
+                          ] as const
+                        ).map((opt) => {
+                          const picked = predictions[lot.season_player_id] === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() =>
+                                setPredictions((prev) => ({ ...prev, [lot.season_player_id]: opt.id }))
+                              }
+                              className={`px-2.5 py-1 rounded-md border font-medium transition-colors ${
+                                picked
+                                  ? "bg-indigo-500 text-white border-indigo-400"
+                                  : "bg-slate-900 text-slate-300 border-slate-700 hover:border-indigo-400/60"
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -871,6 +996,20 @@ export const AuctionRoomPage: React.FC<AuctionRoomPageProps> = ({
                     : "Remains unsold for this auction."}
                 </p>
               </>
+            )}
+
+            {lastPredResult && lastPredResult.lotId === lot.season_player_id && (
+              <div
+                className={`rounded-lg px-4 py-2 text-xs font-semibold border ${
+                  lastPredResult.won
+                    ? "bg-indigo-500/20 border-indigo-400 text-indigo-200"
+                    : "bg-slate-900 border-slate-700 text-slate-300"
+                }`}
+              >
+                {lastPredResult.won
+                  ? `🎯 Prediction Nailed! (${lastPredResult.label}) · Streak: ${predScore.streak}`
+                  : `🎯 Prediction Missed — Outcome: ${lastPredResult.label}`}
+              </div>
             )}
           </div>
         </div>

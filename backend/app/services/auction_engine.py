@@ -131,7 +131,9 @@ def apply_retentions_to_room(db: Session, room: AuctionRoom) -> list[dict]:
 
 
 def build_lot_queue(db: Session, room: AuctionRoom) -> list[int]:
-    """Return ordered season_player_ids not yet retained/purchased."""
+    """Return dynamically shuffled season_player_ids grouped by marquee tier so every auction feels fresh."""
+    import random
+
     acquired_ids = {
         p.season_player_id
         for p in db.query(AuctionPurchase).filter(AuctionPurchase.room_id == room.id).all()
@@ -145,7 +147,16 @@ def build_lot_queue(db: Session, room: AuctionRoom) -> list[int]:
         .order_by(SeasonPlayer.lot_order, SeasonPlayer.id)
         .all()
     )
-    return [sp.id for sp in players if sp.id not in acquired_ids]
+    eligible = [sp for sp in players if sp.id not in acquired_ids]
+    marquee = [sp.id for sp in eligible if "marquee" in (sp.lot_set or "").lower()]
+    mid_tier = [sp.id for sp in eligible if "marquee" not in (sp.lot_set or "").lower() and "uncapped" not in (sp.lot_set or "").lower()]
+    uncapped = [sp.id for sp in eligible if "uncapped" in (sp.lot_set or "").lower()]
+
+    rng = random.Random(f"{room.id}:{room.room_code}")
+    rng.shuffle(marquee)
+    rng.shuffle(mid_tier)
+    rng.shuffle(uncapped)
+    return marquee + mid_tier + uncapped
 
 
 def start_auction(db: Session, room: AuctionRoom) -> AuctionRoom:
@@ -549,6 +560,48 @@ def resume_auction(db: Session, room: AuctionRoom) -> None:
     db.commit()
 
 
+def _build_lot_forecast(sp: SeasonPlayer, team_payloads: list[dict], rule: AuctionRule) -> dict:
+    """Compute a live, non-spoiler scouting forecast & likely contender list for the active lot."""
+    role = sp.player.primary_role
+    is_os = sp.player.is_overseas
+    base = float(sp.base_price)
+
+    contenders = []
+    for t in team_payloads:
+        if t["remaining_purse"] < base:
+            continue
+        if is_os and t["overseas_count"] >= rule.max_overseas_in_squad:
+            continue
+        if t["vacant_slots"] <= 0:
+            continue
+        role_cnt = t["roles"].get(role, 0)
+        need_score = (3 - min(3, role_cnt)) * 30 + (t["remaining_purse"] / max(1.0, t["starting_purse"])) * 40
+        reason = f"Needs {role}" if role_cnt == 0 else (f"Depth {role}" if role_cnt == 1 else "High Purse")
+        contenders.append(
+            {
+                "code": t["code"],
+                "primary_color": t["primary_color"],
+                "reason": reason,
+                "score": need_score,
+            }
+        )
+
+    contenders.sort(key=lambda c: c["score"], reverse=True)
+    top_contenders = [{"code": c["code"], "primary_color": c["primary_color"], "reason": c["reason"]} for c in contenders[:3]]
+
+    hint = float(sp.expected_value_hint or (base * 2.2))
+    pred_min = round(max(base, hint * 0.55), 2)
+    pred_max = round(max(base * 1.5, hint * 0.95), 2)
+    demand = "Hot" if (hint >= base * 3.5 or len(contenders) >= 6) else ("Moderate" if len(contenders) >= 3 else "Value")
+
+    return {
+        "predicted_min": pred_min,
+        "predicted_max": pred_max,
+        "demand_level": demand,
+        "contenders": top_contenders,
+    }
+
+
 def serialize_room_state(db: Session, room: AuctionRoom) -> dict:
     rule: AuctionRule = room.season.rules
     participants = sorted(room.participants, key=lambda p: p.joined_at)
@@ -663,6 +716,7 @@ def serialize_room_state(db: Session, room: AuctionRoom) -> dict:
                     if (st and st.stats_available)
                     else {"stats_available": False}
                 ),
+                "forecast": _build_lot_forecast(sp, team_payloads, rule),
             }
 
     remaining_sec = None

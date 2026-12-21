@@ -189,6 +189,16 @@ export interface CurrentLot {
     best_bowling?: string | null;
     stats_available: boolean;
   };
+  forecast?: {
+    predicted_min: number;
+    predicted_max: number;
+    demand_level: "Hot" | "Moderate" | "Value";
+    contenders: Array<{
+      code: string;
+      primary_color: string;
+      reason: string;
+    }>;
+  };
 }
 
 export interface RoomState {

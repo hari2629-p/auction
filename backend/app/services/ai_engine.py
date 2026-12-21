@@ -44,12 +44,12 @@ PERSONALITY_LABELS = {
 }
 
 PERSONALITY_PROFILES = {
-    "aggressive": {"global": 1.18, "star_bonus": 1.15, "BAT": 1.05, "WK": 1.05, "AR": 1.08, "BOWL": 1.02, "max_purse_share": 0.44},
-    "economical": {"global": 0.84, "star_bonus": 0.92, "BAT": 1.00, "WK": 1.00, "AR": 1.05, "BOWL": 1.00, "max_purse_share": 0.28},
-    "balanced": {"global": 1.00, "star_bonus": 1.02, "BAT": 1.02, "WK": 1.04, "AR": 1.06, "BOWL": 1.04, "max_purse_share": 0.34},
-    "star_collector": {"global": 1.06, "star_bonus": 1.28, "BAT": 1.10, "WK": 1.08, "AR": 1.12, "BOWL": 0.96, "max_purse_share": 0.48},
-    "bowling_specialist": {"global": 0.98, "star_bonus": 1.00, "BAT": 0.90, "WK": 0.98, "AR": 1.08, "BOWL": 1.24, "max_purse_share": 0.36},
-    "batting_specialist": {"global": 0.98, "star_bonus": 1.04, "BAT": 1.24, "WK": 1.14, "AR": 1.06, "BOWL": 0.88, "max_purse_share": 0.36},
+    "aggressive": {"global": 0.90, "star_bonus": 1.12, "BAT": 1.04, "WK": 1.04, "AR": 1.06, "BOWL": 1.02, "max_purse_share": 0.28},
+    "economical": {"global": 0.68, "star_bonus": 0.90, "BAT": 1.00, "WK": 1.00, "AR": 1.03, "BOWL": 1.00, "max_purse_share": 0.16},
+    "balanced": {"global": 0.78, "star_bonus": 1.00, "BAT": 1.02, "WK": 1.03, "AR": 1.05, "BOWL": 1.03, "max_purse_share": 0.22},
+    "star_collector": {"global": 0.84, "star_bonus": 1.18, "BAT": 1.08, "WK": 1.06, "AR": 1.10, "BOWL": 0.96, "max_purse_share": 0.30},
+    "bowling_specialist": {"global": 0.78, "star_bonus": 0.98, "BAT": 0.90, "WK": 0.98, "AR": 1.06, "BOWL": 1.18, "max_purse_share": 0.23},
+    "batting_specialist": {"global": 0.78, "star_bonus": 1.02, "BAT": 1.18, "WK": 1.10, "AR": 1.04, "BOWL": 0.88, "max_purse_share": 0.23},
 }
 
 DIFFICULTY_PROFILES = {
@@ -140,10 +140,12 @@ def compute_ai_valuation(
 
     # Deterministic per-(team, lot, round) tactical interest & variance
     rng = random.Random(f"{room.id}:{team.id}:{sp.id}:{room.round_number}")
-    # ~35% of AI teams tactically sit out non-urgent lots so only 2-4 true suitors contest
+    # ~45% of AI teams tactically sit out non-urgent lots so prices don't escalate aggressively
     tactical_interest = rng.random()
-    if role_count >= 1 and tactical_interest < 0.35:
-        return round(sp.base_price * 0.9, 2)
+    if role_count >= 1 and tactical_interest < 0.45:
+        return round(sp.base_price * 0.85, 2)
+    if not is_star and tactical_interest < 0.25:
+        return round(sp.base_price * 0.90, 2)
 
     noise = 1.0 + rng.uniform(-diff["valuation_noise"], diff["valuation_noise"])
 
@@ -199,23 +201,13 @@ def pick_ai_bidder(
     if not willing:
         return None
 
-    # Realistic pass chance when very close to ceiling
+    # Realistic pass chance when very close to ceiling (no aggressive escalation)
     willing.sort(key=lambda pair: pair[0], reverse=True)
     top_score, chosen = willing[0]
-    if top_score < 0.12 and random.random() > diff["bid_probability"]:
+    if top_score < 0.16 and random.random() > diff["bid_probability"]:
         return None
 
-    # Tactical jump bid when significantly below AI valuation to avoid 40 tiny +25L ticks
-    max_val = compute_ai_valuation(db, room, rule, chosen, sp)
-    bid_to_place = next_bid
-    if has_bid and max_val > next_bid * 1.45 and chosen.ai_personality in ("aggressive", "star_collector", "balanced"):
-        from app.services.rule_engine import get_bid_increment
-        step = get_bid_increment(next_bid, rule)
-        jump_candidate = round(next_bid + step * (2 if chosen.ai_personality == "balanced" else 3), 2)
-        if jump_candidate <= max_val * 0.85 and validate_bid(db, room, rule, chosen, sp, jump_candidate).ok:
-            bid_to_place = jump_candidate
-
-    return chosen, bid_to_place
+    return chosen, next_bid
 
 
 def ai_should_exercise_rtm(

@@ -1,0 +1,9 @@
+team_code,team_name,initial_purse_inr_lakhs,retention_deduction_inr_lakhs,pre_auction_purse_inr_lakhs,auction_spent_inr_lakhs,remaining_purse_inr_lakhs,rtm_cards_available,rtm_cards_used,source
+CSK,Chennai Super Kings,8000,3300,4700,4050,650,2,2,"IPLT20 / MyKhel / IPLT20Stats 2018"
+MI,Mumbai Indians,8000,3300,4700,4635,65,2,2,"IPLT20 / MyKhel / IPLT20Stats 2018"
+RCB,Royal Challengers Bangalore,8000,3100,4900,4885,15,2,1,"IPLT20 / MyKhel / IPLT20Stats 2018"
+KKR,Kolkata Knight Riders,8000,2100,5900,5900,0,3,3,"IPLT20 / MyKhel / IPLT20Stats 2018"
+SRH,Sunrisers Hyderabad,8000,2100,5900,5835,65,3,3,"IPLT20 / MyKhel / IPLT20Stats 2018"
+DD,Delhi Daredevils,8000,3300,4700,4540,160,2,2,"IPLT20 / MyKhel / IPLT20Stats 2018"
+KXIP,Kings XI Punjab,8000,1250,6750,6740,10,3,3,"IPLT20 / MyKhel / IPLT20Stats 2018"
+RR,Rajasthan Royals,8000,1250,6750,6585,165,3,3,"IPLT20 / MyKhel / IPLT20Stats 2018"
