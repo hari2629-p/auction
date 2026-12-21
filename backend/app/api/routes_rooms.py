@@ -345,11 +345,27 @@ async def api_close_lot(code: str, body: HostActionRequest, db: Session = Depend
 
 @router.post("/{code}/finish-now")
 async def api_finish_now(code: str, body: HostActionRequest, db: Session = Depends(get_db)):
-    """Host can conclude the simulation early and generate full results & rankings."""
+    """Host can conclude the simulation and generate full results & rankings.
+    Requires explicit confirmation (`force=True`) if any team has fewer than `effective_min_squad` (15) members.
+    """
+    from app.services.rule_engine import get_team_squad_counts
+
     room = _get_room_or_404(db, code)
     participant = _get_participant_or_403(db, room, body.session_token)
     if not participant.is_host:
         raise HTTPException(status_code=403, detail="Only the host can end the auction.")
+
+    under_min = []
+    for t in room.auction_teams:
+        cnt = get_team_squad_counts(db, room.id, t.id)["total"]
+        if cnt < room.effective_min_squad:
+            under_min.append(f"{t.historical_code} ({cnt}/{room.effective_min_squad})")
+    if under_min and not body.force:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Teams still below the {room.effective_min_squad}-player minimum: {', '.join(under_min)}. Confirm end auction to proceed anyway.",
+        )
+
     complete_auction(db, room)
     db.refresh(room)
     state = serialize_room_state(db, room)

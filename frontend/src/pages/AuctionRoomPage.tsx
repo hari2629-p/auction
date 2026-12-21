@@ -45,6 +45,7 @@ export const AuctionRoomPage: React.FC<AuctionRoomPageProps> = ({
   const [soundOn, setSoundOn] = useState<boolean>(true);
   const [copied, setCopied] = useState<boolean>(false);
   const [showLotBoard, setShowLotBoard] = useState<boolean>(false);
+  const [showFinishConfirm, setShowFinishConfirm] = useState<boolean>(false);
   const [lotBoard, setLotBoard] = useState<LotBoardItem[]>([]);
   const [lotFilter, setLotFilter] = useState<string>("all");
 
@@ -308,21 +309,36 @@ export const AuctionRoomPage: React.FC<AuctionRoomPageProps> = ({
               </button>
               <button
                 disabled={busy}
-                onClick={() => runAction(() => api.finishNow(room.room_code, sessionToken))}
+                onClick={() => setShowFinishConfirm(true)}
                 className="secondary-btn text-xs px-3 py-1.5 flex items-center gap-1 text-emerald-300 border-emerald-500/40"
               >
-                <Flag className="w-3.5 h-3.5" /> Finish &amp; Score
+                <Flag className="w-3.5 h-3.5" /> End Auction
               </button>
             </>
           )}
           {isHost && room.status === "paused" && (
-            <button
-              disabled={busy}
-              onClick={() => runAction(() => api.resumeAuction(room.room_code, sessionToken))}
-              className="gold-btn text-xs px-3 py-1.5 flex items-center gap-1"
-            >
-              <Play className="w-3.5 h-3.5 fill-current" /> Resume
-            </button>
+            <>
+              {phase !== "pool_exhausted" && (
+                <button
+                  disabled={busy}
+                  onClick={() => runAction(() => api.resumeAuction(room.room_code, sessionToken))}
+                  className="gold-btn text-xs px-3 py-1.5 flex items-center gap-1"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" /> Resume
+                </button>
+              )}
+              <button
+                disabled={busy}
+                onClick={() => setShowFinishConfirm(true)}
+                className={`text-xs px-3 py-1.5 flex items-center gap-1 ${
+                  phase === "pool_exhausted"
+                    ? "gold-btn"
+                    : "secondary-btn text-emerald-300 border-emerald-500/40"
+                }`}
+              >
+                <Flag className="w-3.5 h-3.5" /> End Auction &amp; Score
+              </button>
+            </>
           )}
           {room.status === "completed" && (
             <button onClick={() => onNavigate("results")} className="gold-btn text-xs px-3 py-1.5 flex items-center gap-1">
@@ -335,6 +351,77 @@ export const AuctionRoomPage: React.FC<AuctionRoomPageProps> = ({
       {error && (
         <div className="bg-rose-500/15 border border-rose-500/40 text-rose-200 px-4 py-2.5 rounded-lg text-xs">
           {error}
+        </div>
+      )}
+
+      {phase === "pool_exhausted" && (
+        <div className="bg-amber-500/15 border border-amber-400/40 text-amber-200 px-4 py-3 rounded-lg text-xs flex flex-wrap items-center justify-between gap-3">
+          <span>
+            All players in the auction pool have been processed. The auction will only end once the host clicks{" "}
+            <strong>End Auction &amp; Score</strong>.
+          </span>
+          {isHost && (
+            <button
+              disabled={busy}
+              onClick={() => setShowFinishConfirm(true)}
+              className="gold-btn text-xs px-3 py-1.5 flex items-center gap-1"
+            >
+              <Flag className="w-3.5 h-3.5" /> End Auction &amp; Score
+            </button>
+          )}
+        </div>
+      )}
+
+      {showFinishConfirm && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="broadcast-panel max-w-md w-full p-6 space-y-4 border border-slate-700">
+            <div className="flex items-center gap-2 text-amber-400 font-display font-bold text-xl">
+              <Flag className="w-5 h-5" /> Confirm End Auction
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Ending the auction will lock all squads and generate final rankings. Each franchise is expected to have at
+              least <strong>{room.settings.effective_min_squad}</strong> players.
+            </p>
+            {(() => {
+              const underMin = room.teams.filter((t) => t.squad_count < room.settings.effective_min_squad);
+              if (underMin.length === 0) {
+                return (
+                  <div className="bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 px-3 py-2 rounded-lg text-xs">
+                    All franchises meet the {room.settings.effective_min_squad}-player minimum.
+                  </div>
+                );
+              }
+              return (
+                <div className="bg-amber-500/10 border border-amber-500/30 text-amber-200 px-3 py-2.5 rounded-lg text-xs space-y-1">
+                  <div className="font-semibold">
+                    {underMin.length} franchise(s) are still below {room.settings.effective_min_squad} players:
+                  </div>
+                  <div className="text-[11px] text-amber-100/90">
+                    {underMin.map((t) => `${t.code} (${t.squad_count}/${room.settings.effective_min_squad})`).join(" · ")}
+                  </div>
+                </div>
+              );
+            })()}
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                disabled={busy}
+                onClick={() => setShowFinishConfirm(false)}
+                className="secondary-btn text-xs px-4 py-2"
+              >
+                Keep Auctioning
+              </button>
+              <button
+                disabled={busy}
+                onClick={async () => {
+                  await runAction(() => api.finishNow(room.room_code, sessionToken, true));
+                  setShowFinishConfirm(false);
+                }}
+                className="gold-btn text-xs px-4 py-2"
+              >
+                Confirm &amp; End Auction
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

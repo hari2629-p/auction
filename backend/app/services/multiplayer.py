@@ -104,8 +104,8 @@ def create_room(
         enable_retentions=bool(enable_retentions),
         enable_rtm=bool(enable_rtm and rule.rtm_enabled),
         purse_mode=purse_mode if purse_mode in ("historical", "scaled") else "historical",
-        effective_min_squad=min(rule.min_squad_size, max(1, avg_players - 1)),
-        effective_max_squad=rule.max_squad_size,
+        effective_min_squad=15,
+        effective_max_squad=max(15, rule.max_squad_size),
         lot_queue_json=[],
         unsold_ids_json=[],
         event_log_json=[],
@@ -317,7 +317,7 @@ class RoomConnectionManager:
     def reset_ai_cooldown(self, room_code: str, delay_seconds: Optional[float] = None) -> None:
         code = room_code.upper()
         now = asyncio.get_running_loop().time()
-        self._next_ai_action_at[code] = now + (delay_seconds if delay_seconds is not None else random.uniform(0.65, 1.25))
+        self._next_ai_action_at[code] = now + (delay_seconds if delay_seconds is not None else random.uniform(1.1, 2.0))
 
     async def _room_tick_loop(self, room_code: str) -> None:
         while True:
@@ -356,7 +356,7 @@ class RoomConnectionManager:
                                 ok, _, _ = place_bid(db, room, ai_team, amount, is_ai=True)
                                 if ok:
                                     changed = True
-                            self._next_ai_action_at[room_code] = now_mono + random.uniform(0.65, 1.25)
+                            self._next_ai_action_at[room_code] = now_mono + random.uniform(1.1, 2.0)
 
                     elif room.lot_phase == "rtm_pending":
                         sp = db.query(SeasonPlayer).filter(SeasonPlayer.id == room.current_season_player_id).first()

@@ -256,9 +256,10 @@ def test_ai_bidding_unsold_room_isolation_and_evaluation(db):
     results = evaluate_room(db, room_b)
     assert results["champion"] is not None
     assert len(results["rankings"]) == 8
-    assert results["weights"]["performance"] == 0.65
-    assert results["weights"]["balance"] == 0.25
-    assert results["weights"]["depth"] == 0.10
+    assert results["weights"]["performance"] == 0.5
+    assert results["weights"]["balance"] == 0.3
+    assert results["weights"]["depth"] == 0.2
+    assert room_b.effective_min_squad == 15
     assert results["distinctions"]["best_auction_squad"] is not None
     # Verify missing stats are not coerced to 0
     unrated = (

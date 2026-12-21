@@ -23,9 +23,9 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({ roomCode }) => {
   const [results, setResults] = useState<AuctionResultsPayload | null>(null);
   const [selectedTeamCode, setSelectedTeamCode] = useState<string | null>(null);
   const [inspectTab, setInspectTab] = useState<"xi" | "squad">("xi");
-  const [wPerf, setWPerf] = useState(65);
-  const [wBal, setWBal] = useState(25);
-  const [wDep, setWDep] = useState(10);
+  const [wPerf, setWPerf] = useState(50);
+  const [wBal, setWBal] = useState(30);
+  const [wDep, setWDep] = useState(20);
   const [loading, setLoading] = useState(true);
 
   const load = (weights?: { performance: number; balance: number; depth: number }) => {
@@ -151,6 +151,45 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({ roomCode }) => {
         </div>
       )}
 
+      {/* How Final Metrics Work */}
+      <div className="broadcast-card p-4 space-y-3">
+        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-400">
+          <Info className="w-4 h-4" /> How Final Metrics Are Calculated (0–100 Scale)
+        </div>
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div className="bg-slate-950/60 border border-slate-800/80 rounded-lg p-3 space-y-1">
+            <div className="font-semibold text-amber-300">
+              Performance ({Math.round(results.weights.performance * 100)}%)
+            </div>
+            <p className="text-slate-400 leading-relaxed">
+              Average actual-season stat rating of your Best Playing XI, scaled by how close your XI is to 11 players.
+            </p>
+          </div>
+          <div className="bg-slate-950/60 border border-slate-800/80 rounded-lg p-3 space-y-1">
+            <div className="font-semibold text-sky-300">
+              Balance ({Math.round(results.weights.balance * 100)}%)
+            </div>
+            <p className="text-slate-400 leading-relaxed">
+              Covers 10 squad roles: openers, middle order, finisher, WK, spin, powerplay/death bowling, all-rounders, and overseas cap.
+            </p>
+          </div>
+          <div className="bg-slate-950/60 border border-slate-800/80 rounded-lg p-3 space-y-1">
+            <div className="font-semibold text-emerald-300">
+              Depth ({Math.round(results.weights.depth * 100)}%)
+            </div>
+            <p className="text-slate-400 leading-relaxed">
+              Bench size &amp; backup role coverage beyond your Playing XI (targets a 15+ player squad).
+            </p>
+          </div>
+          <div className="bg-slate-950/60 border border-slate-800/80 rounded-lg p-3 space-y-1">
+            <div className="font-semibold text-white">Total Score</div>
+            <p className="text-slate-400 leading-relaxed">
+              Weighted combination of Performance, Balance, and Depth. Adjust the sliders below to test custom weights.
+            </p>
+          </div>
+        </div>
+      </div>
+
       {/* Configurable scoring weights */}
       <div className="broadcast-card p-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-300">
@@ -246,7 +285,7 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({ roomCode }) => {
                       <div>
                         <div className="font-semibold text-white">{t.code}</div>
                         <div className="text-[10px] text-slate-400">
-                          {t.squad_size} players ({t.rated_players_count} rated) {t.is_ai ? "• AI" : "• Human"}
+                          {t.squad_size}/15 min ({t.rated_players_count} rated) {t.is_ai ? "• AI" : "• Human"}
                         </div>
                       </div>
                     </div>

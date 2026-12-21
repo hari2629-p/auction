@@ -44,18 +44,18 @@ PERSONALITY_LABELS = {
 }
 
 PERSONALITY_PROFILES = {
-    "aggressive": {"global": 0.90, "star_bonus": 1.12, "BAT": 1.04, "WK": 1.04, "AR": 1.06, "BOWL": 1.02, "max_purse_share": 0.28},
-    "economical": {"global": 0.68, "star_bonus": 0.90, "BAT": 1.00, "WK": 1.00, "AR": 1.03, "BOWL": 1.00, "max_purse_share": 0.16},
-    "balanced": {"global": 0.78, "star_bonus": 1.00, "BAT": 1.02, "WK": 1.03, "AR": 1.05, "BOWL": 1.03, "max_purse_share": 0.22},
-    "star_collector": {"global": 0.84, "star_bonus": 1.18, "BAT": 1.08, "WK": 1.06, "AR": 1.10, "BOWL": 0.96, "max_purse_share": 0.30},
-    "bowling_specialist": {"global": 0.78, "star_bonus": 0.98, "BAT": 0.90, "WK": 0.98, "AR": 1.06, "BOWL": 1.18, "max_purse_share": 0.23},
-    "batting_specialist": {"global": 0.78, "star_bonus": 1.02, "BAT": 1.18, "WK": 1.10, "AR": 1.04, "BOWL": 0.88, "max_purse_share": 0.23},
+    "aggressive": {"global": 0.70, "star_bonus": 1.04, "BAT": 1.03, "WK": 1.03, "AR": 1.04, "BOWL": 1.01, "max_purse_share": 0.21},
+    "economical": {"global": 0.52, "star_bonus": 0.85, "BAT": 1.00, "WK": 1.00, "AR": 1.02, "BOWL": 1.00, "max_purse_share": 0.14},
+    "balanced": {"global": 0.60, "star_bonus": 0.94, "BAT": 1.01, "WK": 1.02, "AR": 1.03, "BOWL": 1.02, "max_purse_share": 0.18},
+    "star_collector": {"global": 0.65, "star_bonus": 1.06, "BAT": 1.05, "WK": 1.04, "AR": 1.06, "BOWL": 0.96, "max_purse_share": 0.22},
+    "bowling_specialist": {"global": 0.60, "star_bonus": 0.92, "BAT": 0.92, "WK": 0.98, "AR": 1.04, "BOWL": 1.12, "max_purse_share": 0.18},
+    "batting_specialist": {"global": 0.60, "star_bonus": 0.95, "BAT": 1.12, "WK": 1.06, "AR": 1.02, "BOWL": 0.90, "max_purse_share": 0.18},
 }
 
 DIFFICULTY_PROFILES = {
-    "easy": {"valuation_noise": 0.20, "discipline": 0.78, "bid_probability": 0.62},
-    "medium": {"valuation_noise": 0.11, "discipline": 0.92, "bid_probability": 0.82},
-    "hard": {"valuation_noise": 0.05, "discipline": 1.04, "bid_probability": 0.94},
+    "easy": {"valuation_noise": 0.24, "discipline": 0.62, "bid_probability": 0.42},
+    "medium": {"valuation_noise": 0.15, "discipline": 0.75, "bid_probability": 0.58},
+    "hard": {"valuation_noise": 0.08, "discipline": 0.88, "bid_probability": 0.74},
 }
 
 
@@ -140,11 +140,11 @@ def compute_ai_valuation(
 
     # Deterministic per-(team, lot, round) tactical interest & variance
     rng = random.Random(f"{room.id}:{team.id}:{sp.id}:{room.round_number}")
-    # ~45% of AI teams tactically sit out non-urgent lots so prices don't escalate aggressively
+    # ~60% of AI teams tactically sit out already-covered roles and ~38% sit out non-stars
     tactical_interest = rng.random()
-    if role_count >= 1 and tactical_interest < 0.45:
+    if role_count >= 1 and tactical_interest < 0.60:
         return round(sp.base_price * 0.85, 2)
-    if not is_star and tactical_interest < 0.25:
+    if not is_star and tactical_interest < 0.38:
         return round(sp.base_price * 0.90, 2)
 
     noise = 1.0 + rng.uniform(-diff["valuation_noise"], diff["valuation_noise"])
@@ -156,7 +156,7 @@ def compute_ai_valuation(
     reserve = min_reserve_needed(counts["total"], room.effective_min_squad, min_base)
     hard_cap = max(0.0, team.remaining_purse - reserve)
     remaining_needed = max(1, room.effective_min_squad - counts["total"])
-    budget_pace_cap = (hard_cap / remaining_needed) * (2.3 if is_star else 1.55)
+    budget_pace_cap = (hard_cap / remaining_needed) * (1.80 if is_star else 1.30)
     soft_cap = team.starting_purse * personality["max_purse_share"] * diff["discipline"]
 
     # If the team still has lots of purse late in the auction, relax pace cap slightly
@@ -201,10 +201,10 @@ def pick_ai_bidder(
     if not willing:
         return None
 
-    # Realistic pass chance when very close to ceiling (no aggressive escalation)
+    # Realistic pass chance when approaching ceiling (avoid aggressive escalation)
     willing.sort(key=lambda pair: pair[0], reverse=True)
     top_score, chosen = willing[0]
-    if top_score < 0.16 and random.random() > diff["bid_probability"]:
+    if top_score < 0.28 and random.random() > diff["bid_probability"]:
         return None
 
     return chosen, next_bid
@@ -221,8 +221,7 @@ def ai_should_exercise_rtm(
     if not (team.is_ai or team.is_disconnected_ai_takeover):
         return False
     max_val = compute_ai_valuation(db, room, rule, team, sp)
-    # Franchises love retaining former stars slightly above pure auction valuation
-    return current_bid <= max_val * 1.10 and team.remaining_purse >= current_bid
+    return current_bid <= max_val * 1.02 and team.remaining_purse >= current_bid
 
 
 def ai_rtm_counter_bid_amount(
@@ -238,6 +237,6 @@ def ai_rtm_counter_bid_amount(
         return None
     next_bid = get_next_valid_bid(current_bid, sp.base_price, True, rule)
     max_val = compute_ai_valuation(db, room, rule, winning_team, sp)
-    if next_bid <= max_val * 1.05 and winning_team.remaining_purse >= next_bid:
+    if next_bid <= max_val * 0.96 and winning_team.remaining_purse >= next_bid:
         return next_bid
     return None

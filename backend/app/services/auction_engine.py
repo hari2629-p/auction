@@ -170,14 +170,9 @@ def start_auction(db: Session, room: AuctionRoom) -> AuctionRoom:
     if not queue:
         raise ValueError("No eligible auction players remain for this season.")
 
-    # Dynamically compute effective min squad size so compact verified MVP pools can finish cleanly
-    team_count = db.query(AuctionTeam).filter(AuctionTeam.room_id == room.id).count()
-    existing_retentions = db.query(AuctionPurchase).filter(AuctionPurchase.room_id == room.id).count()
-    total_available = len(queue) + existing_retentions
     rule: AuctionRule = room.season.rules
-    avg_available = max(1, total_available // max(1, team_count))
-    room.effective_min_squad = min(rule.min_squad_size, max(1, avg_available - 1))
-    room.effective_max_squad = rule.max_squad_size
+    room.effective_min_squad = 15
+    room.effective_max_squad = max(15, rule.max_squad_size)
 
     room.lot_queue_json = queue
     room.unsold_ids_json = []
@@ -522,7 +517,21 @@ def advance_to_next_lot(db: Session, room: AuctionRoom) -> str:
         db.commit()
         return "live"
 
-    return complete_auction(db, room)
+    # Never auto-complete the auction; wait for the host to explicitly end it
+    room.status = "paused"
+    room.lot_phase = "pool_exhausted"
+    room.current_season_player_id = None
+    room.current_bid = None
+    room.current_bidder_auction_team_id = None
+    room.timer_ends_at = None
+    room.paused_remaining_seconds = None
+    append_event(
+        room,
+        "system",
+        "All players in the pool have been auctioned. Waiting for the host to end the auction.",
+    )
+    db.commit()
+    return "paused"
 
 
 def complete_auction(db: Session, room: AuctionRoom) -> str:
@@ -550,7 +559,7 @@ def pause_auction(db: Session, room: AuctionRoom) -> None:
 
 
 def resume_auction(db: Session, room: AuctionRoom) -> None:
-    if room.status != "paused":
+    if room.status != "paused" or room.lot_phase == "pool_exhausted":
         return
     remaining = float(room.paused_remaining_seconds or room.bid_timer_seconds)
     room.status = "live"

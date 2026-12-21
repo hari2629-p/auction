@@ -46,26 +46,26 @@ def score_player_performance(sp: SeasonPlayer, stat: Optional[PlayerStat]) -> di
     bat_components: list[float] = []
     bowl_components: list[float] = []
 
-    # Batting normalization (IPL season scale)
+    # Batting normalization (feasible IPL season benchmarks)
     if stat.runs is not None and (stat.runs > 0 or (stat.batting_innings or 0) > 0 or role in ("BAT", "WK")):
-        runs_norm = _clamp((stat.runs / 720.0) * 85.0 + min(15.0, (stat.hundreds or 0) * 6.0 + (stat.fifties or 0) * 2.0))
+        runs_norm = _clamp((stat.runs / 520.0) * 85.0 + min(15.0, (stat.hundreds or 0) * 6.0 + (stat.fifties or 0) * 2.5))
         bat_components.append(runs_norm)
         if stat.batting_average is not None:
-            avg_norm = _clamp((stat.batting_average / 55.0) * 90.0)
+            avg_norm = _clamp((stat.batting_average / 42.0) * 90.0)
             bat_components.append(avg_norm)
         if stat.strike_rate is not None:
-            sr_norm = _clamp(((stat.strike_rate - 95.0) / 80.0) * 100.0)
+            sr_norm = _clamp(((stat.strike_rate - 95.0) / 65.0) * 100.0)
             bat_components.append(sr_norm)
 
-    # Bowling normalization (IPL season scale)
+    # Bowling normalization (feasible IPL season benchmarks)
     if stat.wickets is not None and (stat.wickets > 0 or (stat.overs or 0) > 0 or role == "BOWL"):
-        wkt_norm = _clamp((stat.wickets / 24.0) * 92.0)
+        wkt_norm = _clamp((stat.wickets / 18.0) * 92.0)
         bowl_components.append(wkt_norm)
         if stat.economy is not None:
-            econ_norm = _clamp(((10.5 - stat.economy) / 4.2) * 100.0)
+            econ_norm = _clamp(((10.2 - stat.economy) / 3.8) * 100.0)
             bowl_components.append(econ_norm)
         if stat.bowling_average is not None:
-            bavg_norm = _clamp(((36.0 - stat.bowling_average) / 18.0) * 100.0)
+            bavg_norm = _clamp(((34.0 - stat.bowling_average) / 18.0) * 100.0)
             bowl_components.append(bavg_norm)
 
     bat_score = sum(bat_components) / len(bat_components) if bat_components else None
@@ -168,14 +168,14 @@ def compute_balance_score(items: list[dict], rule: AuctionRule) -> tuple[float, 
     overseas = sum(1 for x in items if x["is_overseas"])
 
     breakdown = {
-        "opening_combination": 100.0 if openers >= 2 else 50.0 * openers,
-        "middle_order": _clamp((middle / 2.0) * 100.0),
-        "finishing_ability": _clamp((finishers / 2.0) * 100.0),
+        "opening_combination": 100.0 if openers >= 2 else (65.0 if openers == 1 else 0.0),
+        "middle_order": 100.0 if middle >= 2 else (65.0 if middle == 1 else 0.0),
+        "finishing_ability": 100.0 if finishers >= 2 else (80.0 if finishers == 1 else 0.0),
         "wicketkeeping": 100.0 if wks >= 1 else 0.0,
-        "powerplay_bowling": _clamp((pp_bowl / 2.0) * 100.0),
-        "middle_over_spin": _clamp((spinners / 2.0) * 100.0),
-        "death_over_bowling": _clamp((death_bowl / 2.0) * 100.0),
-        "all_rounders": _clamp((ars / 2.0) * 100.0),
+        "powerplay_bowling": 100.0 if pp_bowl >= 2 else (80.0 if pp_bowl == 1 else 0.0),
+        "middle_over_spin": 100.0 if spinners >= 2 else (80.0 if spinners == 1 else 0.0),
+        "death_over_bowling": 100.0 if death_bowl >= 2 else (80.0 if death_bowl == 1 else 0.0),
+        "all_rounders": 100.0 if ars >= 2 else (75.0 if ars == 1 else 0.0),
         "bowling_volume": _clamp(((bowlers + ars) / 5.0) * 100.0),
         "overseas_balance": 100.0 if overseas <= rule.max_overseas_in_squad else max(0.0, 100.0 - (overseas - rule.max_overseas_in_squad) * 25.0),
     }
@@ -268,35 +268,35 @@ def select_best_playing_xi(
     return selected_ordered, impact_sub
 
 
-def compute_depth_score(items: list[dict], xi: list[dict]) -> float:
+def compute_depth_score(items: list[dict], xi: list[dict], effective_min_squad: int = 15) -> float:
     if not items:
         return 0.0
     xi_ids = {x["season_player_id"] for x in xi}
     bench = [x for x in items if x["season_player_id"] not in xi_ids]
     if not bench:
-        # Compact squads (e.g., MVP quick pool) receive a baseline flexibility score based on multi-skill coverage
-        multi = sum(1 for x in items if x["role"] in ("AR", "WK"))
-        return round(_clamp(30.0 + multi * 12.0), 2)
+        return round(_clamp(len(items) * 2.5, 0.0, 25.0), 2)
 
-    bench_wk = 15.0 if any(x["role"] == "WK" for x in bench) else 0.0
-    bench_bat = min(20.0, sum(10.0 for x in bench if x["role"] == "BAT"))
-    bench_bowl = min(20.0, sum(10.0 for x in bench if x["role"] == "BOWL"))
-    bench_ar = min(15.0, sum(7.5 for x in bench if x["role"] == "AR"))
+    target_bench = max(4, effective_min_squad - 11)
+    bench_size_score = min(35.0, (len(bench) / target_bench) * 35.0)
+    bench_wk = 12.0 if any(x["role"] == "WK" for x in bench) else 0.0
+    bench_bat = min(14.0, sum(7.0 for x in bench if x["role"] == "BAT"))
+    bench_bowl = min(14.0, sum(7.0 for x in bench if x["role"] == "BOWL"))
+    bench_ar = min(10.0, sum(5.0 for x in bench if x["role"] == "AR"))
     rated_bench = [x["perf_score"] for x in bench if x["perf_score"] is not None]
-    bench_quality = (sum(rated_bench) / len(rated_bench)) * 0.30 if rated_bench else 12.0
-    return round(_clamp(bench_wk + bench_bat + bench_bowl + bench_ar + bench_quality), 2)
+    bench_quality = (sum(rated_bench) / len(rated_bench)) * 0.15 if rated_bench else 8.0
+    return round(_clamp(bench_size_score + bench_wk + bench_bat + bench_bowl + bench_ar + bench_quality), 2)
 
 
 def evaluate_room(db: Session, room: AuctionRoom, weights: Optional[dict] = None) -> dict:
     """Evaluate all franchises in a completed (or active) room and persist AuctionResults."""
     rule: AuctionRule = room.season.rules
-    w = weights or room.weights_json or {"performance": 0.65, "balance": 0.25, "depth": 0.10}
-    w_perf = float(w.get("performance", 0.65))
-    w_bal = float(w.get("balance", 0.25))
-    w_dep = float(w.get("depth", 0.10))
+    w = weights or room.weights_json or {"performance": 0.50, "balance": 0.30, "depth": 0.20}
+    w_perf = float(w.get("performance", 0.50))
+    w_bal = float(w.get("balance", 0.30))
+    w_dep = float(w.get("depth", 0.20))
     w_sum = w_perf + w_bal + w_dep
     if w_sum <= 0:
-        w_perf, w_bal, w_dep, w_sum = 0.65, 0.25, 0.10, 1.0
+        w_perf, w_bal, w_dep, w_sum = 0.50, 0.30, 0.20, 1.0
     w_perf, w_bal, w_dep = w_perf / w_sum, w_bal / w_sum, w_dep / w_sum
 
     teams = db.query(AuctionTeam).filter(AuctionTeam.room_id == room.id).all()
@@ -357,14 +357,16 @@ def evaluate_room(db: Session, room: AuctionRoom, weights: Optional[dict] = None
 
         xi, impact_sub = select_best_playing_xi(items, rule)
         xi_rated = [x["perf_score"] for x in xi if x["perf_score"] is not None]
-        # Score based on best XI quality (so 25 mediocre players never beat 18 stars)
+        # Score based on best XI quality scaled by XI completeness (so tiny squads can't beat full 11s)
         if xi_rated:
-            perf_score = round(sum(xi_rated) / len(xi_rated), 2)
+            xi_completeness = min(1.0, len(xi) / 11.0)
+            avg_xi = sum(xi_rated) / len(xi_rated)
+            perf_score = round(avg_xi * (0.35 + 0.65 * xi_completeness), 2)
         else:
             perf_score = 0.0
 
         balance_score, balance_breakdown = compute_balance_score(items, rule)
-        depth_score = compute_depth_score(items, xi)
+        depth_score = compute_depth_score(items, xi, room.effective_min_squad)
         weaknesses = analyze_squad_weaknesses(items, rule)
 
         total_score = round(w_perf * perf_score + w_bal * balance_score + w_dep * depth_score, 2)

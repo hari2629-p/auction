@@ -43,6 +43,7 @@ class UpdateRoomConfigRequest(BaseModel):
 
 class HostActionRequest(BaseModel):
     session_token: str
+    force: bool = False
 
 
 class BidRequest(BaseModel):
@@ -61,6 +62,6 @@ class RtmCounterRequest(BaseModel):
 
 
 class ReweightResultsRequest(BaseModel):
-    performance: float = Field(default=0.65, ge=0.0, le=1.0)
-    balance: float = Field(default=0.25, ge=0.0, le=1.0)
-    depth: float = Field(default=0.10, ge=0.0, le=1.0)
+    performance: float = Field(default=0.50, ge=0.0, le=1.0)
+    balance: float = Field(default=0.30, ge=0.0, le=1.0)
+    depth: float = Field(default=0.20, ge=0.0, le=1.0)

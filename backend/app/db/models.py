@@ -234,7 +234,7 @@ class AuctionRoom(Base):
     purse_mode: Mapped[str] = mapped_column(String(24), nullable=False, default="historical")  # historical or scaled
     effective_min_squad: Mapped[int] = mapped_column(Integer, nullable=False, default=4)
     effective_max_squad: Mapped[int] = mapped_column(Integer, nullable=False, default=25)
-    weights_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=lambda: {"performance": 0.65, "balance": 0.25, "depth": 0.10})
+    weights_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=lambda: {"performance": 0.50, "balance": 0.30, "depth": 0.20})
 
     # Live lot state (authoritative backend state)
     current_lot_index: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

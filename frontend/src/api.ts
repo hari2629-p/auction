@@ -114,10 +114,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ session_token }),
     }),
-  finishNow: (code: string, session_token: string) =>
+  finishNow: (code: string, session_token: string, force = false) =>
     req<RoomState>(`/api/rooms/${encodeURIComponent(code)}/finish-now`, {
       method: "POST",
-      body: JSON.stringify({ session_token }),
+      body: JSON.stringify({ session_token, force }),
     }),
   getResults: (code: string, weights?: { performance: number; balance: number; depth: number }) => {
     const qs = weights
