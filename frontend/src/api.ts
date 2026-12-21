@@ -8,6 +8,8 @@ import type {
   SeasonSummary,
 } from "./types";
 
+const api_base = "";
+
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
@@ -27,9 +29,9 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  getSeasons: () => req<SeasonSummary[]>("/api/seasons"),
-  getSeasonDetail: (year: number) => req<SeasonDetail>(`/api/seasons/${year}`),
-  getRooms: () => req<RoomSummary[]>("/api/rooms"),
+  getSeasons: () => req<SeasonSummary[]>(`${api_base}/api/seasons`),
+  getSeasonDetail: (year: number) => req<SeasonDetail>(`${api_base}/api/seasons/${year}`),
+  getRooms: () => req<RoomSummary[]>(`${api_base}/api/rooms`),
   createRoom: (payload: {
     season_year: number;
     room_name: string;
@@ -128,8 +130,7 @@ export const api = {
 };
 
 export function roomWsUrl(roomCode: string, sessionToken: string): string {
-  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${proto}//${window.location.host}/ws/rooms/${encodeURIComponent(roomCode)}?token=${encodeURIComponent(
+  return `wss://nah.sreedevss.in/ws/rooms/${encodeURIComponent(roomCode)}?token=${encodeURIComponent(
     sessionToken
   )}`;
 }
