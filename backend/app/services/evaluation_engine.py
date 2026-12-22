@@ -42,20 +42,16 @@ def _clamp(value: float, lo: float = 0.0, hi: float = 100.0) -> float:
 def score_player_performance(sp: SeasonPlayer, stat: Optional[PlayerStat]) -> dict:
     """Compute a normalized 0-100 role-aware, appearance-weighted performance score with 4-tier rating status."""
     if not stat or not stat.stats_available:
-        # Transparent pre-auction tier estimation (never 0, never inflated)
-        base = float(sp.base_price or 30.0)
-        est = 46.0 if base >= 150.0 else (43.0 if base >= 75.0 else 39.0)
-        if not sp.is_capped:
-            est -= 2.0
+        # Player-neutral baseline when no match stats exist (zero base-price or fame bias)
         return {
-            "score": round(est, 2),
+            "score": 40.0,
             "rated": False,
             "rating_status": "estimated",
             "confidence": 0.25,
             "bat_score": None,
             "bowl_score": None,
             "reliability": 0.25,
-            "note": "No match stats for this season; transparently estimated from pre-auction base-price tier (25% confidence).",
+            "note": "No match stats for this season; neutral baseline applied (25% confidence; no reputation/base-price bias).",
         }
 
     role = sp.player.primary_role
@@ -722,9 +718,18 @@ def evaluate_room(db: Session, room: AuctionRoom, weights: Optional[dict] = None
         all_rounder_score = round(_clamp(ar_count * 40.0), 2)
         wk_score = round(_clamp(wk_count * 60.0), 2)
 
-        # Holistic score blends weighted XI/balance/depth with auction efficiency so retained stars alone don't auto-win
+        # XI Consistency: rewards evenly distributed quality across all 11 spots over 1-2 star reliance
+        if xi_rated:
+            mean_xi = sum(xi_rated) / len(xi_rated)
+            variance = sum((v - mean_xi) ** 2 for v in xi_rated) / len(xi_rated)
+            std_dev = variance ** 0.5
+            xi_consistency_score = round(_clamp(100.0 - std_dev * 1.6), 2)
+        else:
+            xi_consistency_score = 0.0
+
+        # Holistic score blends weighted XI/balance/depth with XI consistency and auction efficiency (zero franchise bias)
         base_weighted = w_perf * perf_score + w_bal * balance_score + w_dep * depth_score
-        total_score = round(0.80 * base_weighted + 0.20 * auction_eff_score, 2)
+        total_score = round(0.75 * base_weighted + 0.15 * auction_eff_score + 0.10 * xi_consistency_score, 2)
 
         evaluated_teams.append(
             {

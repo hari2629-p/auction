@@ -63,9 +63,6 @@ def _team_squad_players(db: Session, room: AuctionRoom, team: AuctionTeam) -> li
         sp = pur.season_player
         pl = pur.player
         perf = score_player_performance(sp, sp.stats)
-        base_career = 64.0 if sp.base_price >= 150.0 else (56.0 if sp.base_price >= 75.0 else 48.0)
-        if not sp.is_capped:
-            base_career -= 5.0
         out.append(
             {
                 "season_player_id": sp.id,
@@ -84,8 +81,7 @@ def _team_squad_players(db: Session, room: AuctionRoom, team: AuctionTeam) -> li
                 "base_price": float(sp.base_price),
                 "price": round(pur.price, 2),
                 "acquisition_type": pur.acquisition_type,
-                "career_ability": base_career,
-                "perf_score": perf["score"] if perf["score"] is not None else 42.0,
+                "perf_score": perf["score"] if perf["score"] is not None else 40.0,
                 "bat_score": perf["bat_score"] if perf["bat_score"] is not None else (38.0 if pl.primary_role in ("BAT", "WK", "AR") else 18.0),
                 "bowl_score": perf["bowl_score"] if perf["bowl_score"] is not None else (38.0 if pl.primary_role in ("BOWL", "AR") else 12.0),
                 "consistency": perf["reliability"],
@@ -343,8 +339,8 @@ def _initialize_tournament_player_states(
             sid = p["season_player_id"]
             if sid in states:
                 continue
-            is_star = p["perf_score"] >= 72.0 or p["career_ability"] >= 62.0
-            is_underdog = p["price"] <= 200.0 or p["perf_score"] < 62.0
+            is_high_perf = p["perf_score"] >= 72.0
+            is_underdog = p["perf_score"] < 62.0
 
             # Stars can have a slump tournament (~22% chance); underdogs can break out (~20% chance)
             roll = rng.random()
@@ -353,7 +349,7 @@ def _initialize_tournament_player_states(
             if is_underdog and roll < 0.20:
                 form_mult = rng.uniform(1.18, 1.38)
                 is_breakout = True
-            elif is_star and roll < 0.22:
+            elif is_high_perf and roll < 0.22:
                 form_mult = rng.uniform(0.74, 0.88)
                 is_slump = True
             else:
@@ -389,14 +385,12 @@ def _compute_xi_strength(
         return {"bat": 35.0, "bowl": 35.0, "overall": 35.0, "spin": 0, "pace": 0, "death": 0, "pp": 0, "finishers": 0}
 
     def eff_bat(p: dict) -> float:
-        base = 0.55 * p["bat_score"] + 0.45 * p["career_ability"]
         st = player_states.get(p["season_player_id"]) if player_states else None
-        return base * (st["form_mult"] if st else 1.0)
+        return p["bat_score"] * (st["form_mult"] if st else 1.0)
 
     def eff_bowl(p: dict) -> float:
-        base = 0.55 * p["bowl_score"] + 0.45 * p["career_ability"]
         st = player_states.get(p["season_player_id"]) if player_states else None
-        return base * (st["form_mult"] if st else 1.0)
+        return p["bowl_score"] * (st["form_mult"] if st else 1.0)
 
     top_order = xi_players[:3]
     middle_order = xi_players[3:7]
@@ -404,9 +398,9 @@ def _compute_xi_strength(
 
     top_bat = sum(eff_bat(p) for p in top_order) / max(1, len(top_order))
     mid_bat = sum(eff_bat(p) for p in middle_order) / max(1, len(middle_order))
-    fin_bonus = 6.0 if any(p["is_finisher"] for p in xi_players[4:8]) else 0.0
-    opener_bonus = 5.0 if sum(1 for p in top_order if p["is_opener"]) >= 2 else 0.0
-    bat_strength = min(100.0, 0.48 * top_bat + 0.42 * mid_bat + fin_bonus + opener_bonus + len(lower_order) * 1.2)
+    fin_bonus = 7.0 if any(p["is_finisher"] for p in xi_players[4:8]) else 0.0
+    opener_bonus = 6.0 if sum(1 for p in top_order if p["is_opener"]) >= 2 else 0.0
+    bat_strength = min(100.0, 0.45 * top_bat + 0.45 * mid_bat + fin_bonus + opener_bonus + len(lower_order) * 1.2)
 
     bowl_pool = [p for p in xi_players if p["role"] in ("BOWL", "AR")]
     bowl_avg = sum(eff_bowl(p) for p in bowl_pool) / max(1, len(bowl_pool)) if bowl_pool else 28.0
@@ -414,19 +408,24 @@ def _compute_xi_strength(
     pacers = max(0, len(bowl_pool) - spinners)
     death_cnt = sum(1 for p in xi_players if p["death_bowler"])
     pp_cnt = sum(1 for p in xi_players if p["powerplay_bowler"])
-    bowl_count_bonus = min(12.0, len(bowl_pool) * 2.2)
+    bowl_count_bonus = min(14.0, len(bowl_pool) * 2.5)
     bowl_strength = min(
         100.0,
-        bowl_avg * 0.76 + bowl_count_bonus + min(6.0, spinners * 3.0) + min(6.0, death_cnt * 3.0) + min(4.0, pp_cnt * 2.0),
+        bowl_avg * 0.74 + bowl_count_bonus + min(7.0, spinners * 3.5) + min(7.0, death_cnt * 3.5) + min(5.0, pp_cnt * 2.5),
     )
 
     xi_ids = {p["season_player_id"] for p in xi_players}
     bench_count = len([p for p in full_squad if p["season_player_id"] not in xi_ids])
-    depth_bonus = min(5.0, bench_count * 0.85)
+    depth_bonus = min(6.0, bench_count * 1.0)
     cap_bonus = 2.0 if lineup.get("captain_id") in xi_ids else 0.0
-    wk_bonus = 3.0 if any(p["role"] == "WK" for p in xi_players) else -8.0
+    wk_bonus = 4.0 if any(p["role"] == "WK" for p in xi_players) else -10.0
+    # Tactical consistency bonus: rewards balanced XIs where depth doesn't collapse after top 2 players
+    xi_perfs = [p["perf_score"] for p in xi_players]
+    mean_p = sum(xi_perfs) / len(xi_perfs)
+    std_p = (sum((v - mean_p) ** 2 for v in xi_perfs) / len(xi_perfs)) ** 0.5
+    consistency_bonus = max(-4.0, min(6.0, 5.0 - std_p * 0.25))
 
-    overall = max(15.0, min(100.0, 0.48 * bat_strength + 0.48 * bowl_strength + depth_bonus + cap_bonus + wk_bonus))
+    overall = max(15.0, min(100.0, 0.45 * bat_strength + 0.45 * bowl_strength + depth_bonus + cap_bonus + wk_bonus + consistency_bonus))
     return {
         "bat": round(bat_strength, 2),
         "bowl": round(bowl_strength, 2),

@@ -121,3 +121,55 @@ def test_role_labels_and_25_alternate_realities_non_deterministic(db):
     assert sum(p["titles"] for p in sim_a["probabilities"]) == 25
     assert sim_a["player_realities"]["most_frequent_mvp"]
     assert sim_a["actual_historical_standings"]["champion"] == "CSK"
+
+
+def test_player_and_franchise_neutrality_well_built_beats_top_heavy(db):
+    from app.db.models import AuctionPurchase
+    from app.services.evaluation_engine import evaluate_room, score_player_performance
+
+    # 1. Verify zero base-price / fame bias for unplayed players
+    room, host = create_room(db, season_year=2018, room_name="Neutrality", host_name="Alice")
+    sps = db.query(SeasonPlayer).filter(SeasonPlayer.season_id == room.season_id).all()
+    no_stat_high = next((sp for sp in sps if (not sp.stats or not sp.stats.stats_available) and sp.base_price >= 150.0), None)
+    no_stat_low = next((sp for sp in sps if (not sp.stats or not sp.stats.stats_available) and sp.base_price <= 50.0), None)
+    if no_stat_high and no_stat_low:
+        assert score_player_performance(no_stat_high, None)["score"] == score_player_performance(no_stat_low, None)["score"] == 40.0
+
+    # 2. Construct two controlled squads:
+    #    Team A (RR): 2 top-rated batters + 9 unrated/low players, missing WK/spin/balance
+    #    Team B (KXIP): 15 balanced, rated players covering WK, openers, finisher, spin, pace, ARs
+    teams = sorted(db.query(AuctionTeam).filter(AuctionTeam.room_id == room.id).all(), key=lambda t: t.id)
+    team_star = teams[0]
+    team_balanced = teams[1]
+
+    rated_sps = [sp for sp in sps if sp.stats and sp.stats.stats_available]
+    rated_sps.sort(key=lambda sp: score_player_performance(sp, sp.stats)["score"] or 0, reverse=True)
+    unrated_sps = [sp for sp in sps if not sp.stats or not sp.stats.stats_available]
+
+    # Team Star gets top 2 stars + 9 unrated batters (no WK, unbalanced)
+    star_picks = rated_sps[:2] + [sp for sp in unrated_sps if sp.player.primary_role == "BAT"][:9]
+    for sp in star_picks:
+        db.add(AuctionPurchase(room_id=room.id, auction_team_id=team_star.id, season_player_id=sp.id, player_id=sp.player_id, price=sp.base_price, acquisition_type="auction"))
+
+    # Team Balanced gets solid role coverage (WK, AR, BOWL, BAT) from remaining rated players
+    used_ids = {sp.id for sp in star_picks}
+    rem_rated = [sp for sp in rated_sps if sp.id not in used_ids]
+    wks = [sp for sp in rem_rated if sp.player.primary_role == "WK"][:2]
+    ars = [sp for sp in rem_rated if sp.player.primary_role == "AR"][:3]
+    bowls = [sp for sp in rem_rated if sp.player.primary_role == "BOWL"][:5]
+    bats = [sp for sp in rem_rated if sp.player.primary_role == "BAT"][:5]
+    bal_picks = []
+    seen = set()
+    for sp in wks + ars + bowls + bats:
+        if sp.id not in seen:
+            bal_picks.append(sp)
+            seen.add(sp.id)
+    for sp in bal_picks[:15]:
+        db.add(AuctionPurchase(room_id=room.id, auction_team_id=team_balanced.id, season_player_id=sp.id, player_id=sp.player_id, price=sp.base_price, acquisition_type="auction"))
+    db.commit()
+
+    res = evaluate_room(db, room)
+    rank_star = next(t for t in res["rankings"] if t["auction_team_id"] == team_star.id)
+    rank_bal = next(t for t in res["rankings"] if t["auction_team_id"] == team_balanced.id)
+    assert rank_bal["total_score"] > rank_star["total_score"]
+    assert rank_bal["rank"] < rank_star["rank"]
