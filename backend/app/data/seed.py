@@ -22,6 +22,7 @@ from app.db.models import (
     SeasonTeam,
     Team,
 )
+from app.services.player_identity import consolidate_duplicate_players, resolve_canonical_player
 
 
 SEASON_DATASETS = {
@@ -53,9 +54,28 @@ def init_db() -> None:
                     conn.exec_driver_sql("ALTER TABLE auction_rooms ADD COLUMN lineups_locked BOOLEAN NOT NULL DEFAULT 0")
                 if "tournament_sim_json" not in room_cols:
                     conn.exec_driver_sql("ALTER TABLE auction_rooms ADD COLUMN tournament_sim_json JSON NOT NULL DEFAULT '{}'")
+                if "accelerated_active" not in room_cols:
+                    conn.exec_driver_sql("ALTER TABLE auction_rooms ADD COLUMN accelerated_active BOOLEAN NOT NULL DEFAULT 0")
+                if "accelerated_round_num" not in room_cols:
+                    conn.exec_driver_sql("ALTER TABLE auction_rooms ADD COLUMN accelerated_round_num INTEGER NOT NULL DEFAULT 0")
+                if "accelerated_phase" not in room_cols:
+                    conn.exec_driver_sql("ALTER TABLE auction_rooms ADD COLUMN accelerated_phase VARCHAR(32) NOT NULL DEFAULT 'none'")
+                if "accelerated_requirements_json" not in room_cols:
+                    conn.exec_driver_sql("ALTER TABLE auction_rooms ADD COLUMN accelerated_requirements_json JSON NOT NULL DEFAULT '{}'")
+                if "normal_queue_backup_json" not in room_cols:
+                    conn.exec_driver_sql("ALTER TABLE auction_rooms ADD COLUMN normal_queue_backup_json JSON NOT NULL DEFAULT '{}'")
+            player_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(players)").fetchall()]
+            if player_cols:
+                if "date_of_birth" not in player_cols:
+                    conn.exec_driver_sql("ALTER TABLE players ADD COLUMN date_of_birth VARCHAR(24)")
+                if "source_ids_json" not in player_cols:
+                    conn.exec_driver_sql("ALTER TABLE players ADD COLUMN source_ids_json JSON NOT NULL DEFAULT '{}'")
             team_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(auction_teams)").fetchall()]
             if team_cols and "submitted_xi_json" not in team_cols:
                 conn.exec_driver_sql("ALTER TABLE auction_teams ADD COLUMN submitted_xi_json JSON NOT NULL DEFAULT '{}'")
+            part_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(auction_participants)").fetchall()]
+            if part_cols and "auto_skip" not in part_cols:
+                conn.exec_driver_sql("ALTER TABLE auction_participants ADD COLUMN auto_skip BOOLEAN NOT NULL DEFAULT 0")
             pur_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(auction_purchases)").fetchall()]
             if pur_cols:
                 if "highest_bidding_team_id" not in pur_cols:
@@ -144,20 +164,19 @@ def seed_all(db: Session) -> None:
             slug = pdata["slug"]
             player = players_by_slug.get(slug)
             if not player:
-                player = Player(
-                    slug=slug,
+                player = resolve_canonical_player(
+                    db=db,
                     full_name=pdata["full_name"],
                     nationality=pdata["nationality"],
-                    is_overseas=pdata["is_overseas"],
                     primary_role=pdata["primary_role"],
                     sub_role=pdata.get("sub_role"),
                     batting_style=pdata.get("batting_style"),
                     bowling_style=pdata.get("bowling_style"),
                     photo_url=pdata.get("photo_url"),
+                    source_name=source_name,
                 )
-                db.add(player)
-                db.flush()
                 players_by_slug[slug] = player
+                players_by_slug[player.slug] = player
 
             sp = (
                 db.query(SeasonPlayer)
@@ -286,3 +305,4 @@ def seed_all(db: Session) -> None:
                 )
 
     db.commit()
+    consolidate_duplicate_players(db)

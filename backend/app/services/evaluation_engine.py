@@ -40,15 +40,22 @@ def _clamp(value: float, lo: float = 0.0, hi: float = 100.0) -> float:
 
 
 def score_player_performance(sp: SeasonPlayer, stat: Optional[PlayerStat]) -> dict:
-    """Compute a normalized 0-100 role-aware, appearance-weighted performance score."""
+    """Compute a normalized 0-100 role-aware, appearance-weighted performance score with 4-tier rating status."""
     if not stat or not stat.stats_available:
+        # Transparent pre-auction tier estimation (never 0, never inflated)
+        base = float(sp.base_price or 30.0)
+        est = 46.0 if base >= 150.0 else (43.0 if base >= 75.0 else 39.0)
+        if not sp.is_capped:
+            est -= 2.0
         return {
-            "score": None,
+            "score": round(est, 2),
             "rated": False,
+            "rating_status": "estimated",
+            "confidence": 0.25,
             "bat_score": None,
             "bowl_score": None,
-            "reliability": 0.0,
-            "note": "Stats unavailable for this season (excluded from penalty; not counted as 0).",
+            "reliability": 0.25,
+            "note": "No match stats for this season; transparently estimated from pre-auction base-price tier (25% confidence).",
         }
 
     role = sp.player.primary_role
@@ -89,6 +96,8 @@ def score_player_performance(sp: SeasonPlayer, stat: Optional[PlayerStat]) -> di
         return {
             "score": None,
             "rated": False,
+            "rating_status": "insufficient_data",
+            "confidence": 0.0,
             "bat_score": None,
             "bowl_score": None,
             "reliability": round(reliability, 2),
@@ -96,14 +105,20 @@ def score_player_performance(sp: SeasonPlayer, stat: Optional[PlayerStat]) -> di
         }
 
     if role == "BOWL":
-        final = bowl_score if bat_score is None else (0.90 * bowl_score + 0.10 * bat_score)
+        if bowl_score is not None and bat_score is not None:
+            final = 0.90 * bowl_score + 0.10 * bat_score
+        else:
+            final = bowl_score if bowl_score is not None else bat_score
     elif role == "AR":
         if bat_score is not None and bowl_score is not None:
             final = 0.52 * bat_score + 0.48 * bowl_score
         else:
             final = (bat_score if bat_score is not None else bowl_score) * 0.92
     else:  # BAT or WK
-        final = bat_score if bowl_score is None else (0.92 * bat_score + 0.08 * bowl_score)
+        if bat_score is not None and bowl_score is not None:
+            final = 0.92 * bat_score + 0.08 * bowl_score
+        else:
+            final = bat_score if bat_score is not None else bowl_score
 
     # Fielding / WK contributions
     if stat.catches is not None:
@@ -113,14 +128,17 @@ def score_player_performance(sp: SeasonPlayer, stat: Optional[PlayerStat]) -> di
 
     # Apply sample-size reliability so 1-match cameos don't outrank full-season performers
     reliable_final = final * reliability
+    rating_status = "rated" if matches >= 3 else "partially_rated"
 
     return {
         "score": round(_clamp(reliable_final), 2),
         "rated": True,
+        "rating_status": rating_status,
+        "confidence": round(reliability, 2),
         "bat_score": round(_clamp(bat_score * reliability), 2) if bat_score is not None else None,
         "bowl_score": round(_clamp(bowl_score * reliability), 2) if bowl_score is not None else None,
         "reliability": round(reliability, 2),
-        "note": f"Scored from verified season stats ({matches} matches, {round(reliability * 100)}% sample reliability).",
+        "note": f"{'Rated' if rating_status == 'rated' else 'Partially rated'} from verified season stats ({matches} matches, {round(reliability * 100)}% confidence).",
     }
 
 
@@ -659,6 +677,8 @@ def evaluate_room(db: Session, room: AuctionRoom, weights: Optional[dict] = None
                 "team_name": team.historical_name,
                 "perf_score": perf["score"],
                 "rated": perf["rated"],
+                "rating_status": perf["rating_status"],
+                "confidence": perf["confidence"],
                 "bat_score": perf["bat_score"],
                 "bowl_score": perf["bowl_score"],
                 "reliability": perf["reliability"],
@@ -730,7 +750,14 @@ def evaluate_room(db: Session, room: AuctionRoom, weights: Optional[dict] = None
                 "total_spent": round(total_spent, 2),
                 "remaining_purse": round(team.remaining_purse, 2),
                 "squad_size": len(items),
-                "rated_players_count": len([x for x in items if x["rated"]]),
+                "rated_players_count": len([x for x in items if x["rating_status"] == "rated"]),
+                "partially_rated_count": len([x for x in items if x["rating_status"] == "partially_rated"]),
+                "estimated_count": len([x for x in items if x["rating_status"] == "estimated"]),
+                "insufficient_data_count": len([x for x in items if x["rating_status"] == "insufficient_data"]),
+                "data_coverage_pct": round(
+                    (len([x for x in items if x["rating_status"] in ("rated", "partially_rated")]) / max(1, len(items))) * 100.0,
+                    1,
+                ),
                 "playing_xi": xi,
                 "impact_sub": impact_sub,
                 "squad": items,

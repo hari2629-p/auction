@@ -51,6 +51,11 @@ class SkipEntireVoteRequest(BaseModel):
     agree: bool
 
 
+class AutoSkipRequest(BaseModel):
+    session_token: str
+    auto_skip: bool
+
+
 class BidRequest(BaseModel):
     session_token: str
     amount: Optional[float] = None
@@ -93,3 +98,8 @@ class SimulateTournamentRequest(BaseModel):
     session_token: Optional[str] = None
     num_simulations: int = Field(default=30, ge=1, le=100)
     seed: Optional[str] = None
+
+
+class AcceleratedRequirementsRequest(BaseModel):
+    session_token: str
+    requirements: dict[str, int]

@@ -33,6 +33,18 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getSeasons: () => req<SeasonSummary[]>(`${api_base}/api/seasons`),
+  getSeasonsCoverage: () => req<Array<{
+    year: number;
+    name: string;
+    data_status: string;
+    pool_size: number;
+    retained_count: number;
+    sold_count: number;
+    unsold_count: number;
+    replacement_count: number;
+    season_stats_count: number;
+    completeness_pct: number;
+  }>>(`${api_base}/api/seasons/coverage`),
   getSeasonDetail: (year: number) => req<SeasonDetail>(`${api_base}/api/seasons/${year}`),
   getRooms: () => req<RoomSummary[]>(`${api_base}/api/rooms`),
   createRoom: (payload: {
@@ -96,6 +108,11 @@ export const api = {
     req<RoomState>(`/api/rooms/${encodeURIComponent(code)}/skip`, {
       method: "POST",
       body: JSON.stringify({ session_token }),
+    }),
+  toggleAutoSkip: (code: string, session_token: string, auto_skip: boolean) =>
+    req<RoomState>(`/api/rooms/${encodeURIComponent(code)}/auto-skip`, {
+      method: "POST",
+      body: JSON.stringify({ session_token, auto_skip }),
     }),
   rtmDecision: (code: string, session_token: string, exercise: boolean) =>
     req<RoomState>(`/api/rooms/${encodeURIComponent(code)}/rtm`, {
@@ -173,6 +190,26 @@ export const api = {
       `/api/rooms/${encodeURIComponent(code)}/simulate-tournament`,
       { method: "POST", body: JSON.stringify({ num_simulations, seed }) }
     ),
+  startAccelerated: (code: string, session_token: string) =>
+    req<RoomState>(`/api/rooms/${encodeURIComponent(code)}/accelerated/start`, {
+      method: "POST",
+      body: JSON.stringify({ session_token }),
+    }),
+  submitAcceleratedRequirements: (code: string, session_token: string, requirements: Record<string, number>) =>
+    req<RoomState>(`/api/rooms/${encodeURIComponent(code)}/accelerated/requirements`, {
+      method: "POST",
+      body: JSON.stringify({ session_token, requirements }),
+    }),
+  launchAcceleratedRound: (code: string, session_token: string) =>
+    req<RoomState>(`/api/rooms/${encodeURIComponent(code)}/accelerated/launch`, {
+      method: "POST",
+      body: JSON.stringify({ session_token }),
+    }),
+  endAcceleratedRound: (code: string, session_token: string) =>
+    req<RoomState>(`/api/rooms/${encodeURIComponent(code)}/accelerated/end`, {
+      method: "POST",
+      body: JSON.stringify({ session_token }),
+    }),
 };
 
 export function roomWsUrl(roomCode: string, sessionToken: string): string {

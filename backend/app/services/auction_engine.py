@@ -24,9 +24,19 @@ from app.db.models import (
 )
 from app.services.ai_engine import PERSONALITY_LABELS, complete_all_squads_by_ai
 from app.services.evaluation_engine import evaluate_room
+from app.services.squad_analysis import (
+    ACCELERATED_ROLES,
+    analyze_ai_intelligence,
+    analyze_team_squad_and_budget,
+    evaluate_bid_risk,
+    get_detailed_role_labels,
+    player_matches_role,
+)
 from app.services.rule_engine import (
+    check_rtm_eligibility,
     find_rtm_eligible_team,
     format_money,
+    get_bid_increment,
     get_next_valid_bid,
     get_team_squad_counts,
     validate_bid,
@@ -211,7 +221,8 @@ def open_current_lot(db: Session, room: AuctionRoom) -> Optional[SeasonPlayer]:
     room.current_bid = None
     room.current_bidder_auction_team_id = None
     room.final_winner_auction_team_id = None
-    room.skipped_participant_ids_json = []
+    # Pre-populate skipped list with connected human participants who have Auto-Skip enabled
+    room.skipped_participant_ids_json = [p.id for p in room.participants if p.auto_skip and p.is_connected]
     room.rtm_eligible_auction_team_id = None
     room.rtm_original_bid = None
     room.rtm_counter_bid = None
@@ -357,7 +368,14 @@ def close_current_lot(db: Session, room: AuctionRoom) -> str:
     if not winner:
         return "idle"
 
-    rtm_team = find_rtm_eligible_team(db, room, rule, sp, winner, room.current_bid)
+    rtm_team, rtm_ineligible_reason = check_rtm_eligibility(db, room, rule, sp, winner, room.current_bid)
+    if rtm_ineligible_reason:
+        append_event(
+            room,
+            "rtm_ineligible",
+            f"RTM auto-passed — {rtm_ineligible_reason}",
+            {"reason": rtm_ineligible_reason},
+        )
     if rtm_team:
         room.lot_phase = "rtm_pending"
         room.rtm_eligible_auction_team_id = rtm_team.id
@@ -531,9 +549,9 @@ def advance_to_next_lot(db: Session, room: AuctionRoom) -> str:
         db.commit()
         return "live"
 
-    # Optionally run 1 accelerated round for unsold players
+    # Optionally run 1 accelerated round for unsold players in normal auction
     unsold = list(room.unsold_ids_json or [])
-    if room.round_number == 1 and unsold:
+    if not room.accelerated_active and room.round_number == 1 and unsold:
         room.round_number = 2
         room.lot_queue_json = unsold
         room.unsold_ids_json = []
@@ -600,6 +618,31 @@ def skip_player(db: Session, room: AuctionRoom, participant: AuctionParticipant)
 
     all_skipped = all_humans_skipped(db, room)
     return True, "Player skipped", all_skipped
+
+
+def set_participant_auto_skip(
+    db: Session,
+    room: AuctionRoom,
+    participant: AuctionParticipant,
+    auto_skip: bool,
+) -> tuple[bool, str, bool]:
+    """Toggle Auto-Skip for a human participant without exiting the auction."""
+    participant.auto_skip = bool(auto_skip)
+    skipped = list(room.skipped_participant_ids_json or [])
+    if participant.auto_skip:
+        if room.status == "live" and room.lot_phase == "bidding" and participant.id not in skipped:
+            skipped.append(participant.id)
+            room.skipped_participant_ids_json = skipped
+    else:
+        if participant.id in skipped:
+            skipped = [pid for pid in skipped if pid != participant.id]
+            room.skipped_participant_ids_json = skipped
+
+    team = next((t for t in room.auction_teams if t.participant_id == participant.id), None)
+    label = team.historical_code if team else participant.display_name
+    append_event(room, "system", f"{label} {'enabled' if participant.auto_skip else 'disabled'} Auto-Skip.")
+    db.commit()
+    return True, f"Auto-Skip {'enabled' if participant.auto_skip else 'disabled'}.", all_humans_skipped(db, room)
 
 
 def _execute_skip_entire_auction(db: Session, room: AuctionRoom) -> dict:
@@ -687,8 +730,10 @@ def _execute_skip_entire_auction(db: Session, room: AuctionRoom) -> dict:
 
 def initiate_skip_entire_auction(db: Session, room: AuctionRoom, participant: AuctionParticipant) -> tuple[bool, str, bool]:
     """Host initiates a Skip Entire Auction vote. Never assumes consent for disconnected users."""
+    if not room:
+        return False, "Auction room not found.", False
     if not participant.is_host:
-        return False, "Only the room host can initiate Skip Entire Auction.", False
+        return False, "Only the room owner can initiate this action.", False
     if room.status == "completed":
         return False, "Auction is already completed.", False
 
@@ -696,7 +741,6 @@ def initiate_skip_entire_auction(db: Session, room: AuctionRoom, participant: Au
     if not connected_humans:
         return False, "No connected human participants found.", False
 
-    # If host is the only connected human AND no disconnected humans exist (or only active human), still require unanimous connected consent
     disconnected_humans = [p for p in room.participants if not p.is_connected]
     if disconnected_humans:
         return False, "Cannot skip entire auction while a human participant is disconnected (consent cannot be assumed).", False
@@ -811,12 +855,163 @@ def pause_auction(db: Session, room: AuctionRoom) -> None:
 def resume_auction(db: Session, room: AuctionRoom) -> None:
     if room.status != "paused" or room.lot_phase == "pool_exhausted":
         return
+    if room.status == "paused" and room.lot_phase == "pool_exhausted":
+        return
     remaining = float(room.paused_remaining_seconds or room.bid_timer_seconds)
     room.status = "live"
     room.timer_ends_at = utcnow() + timedelta(seconds=remaining)
     room.paused_remaining_seconds = None
     append_event(room, "system", "Auction resumed by auctioneer.")
     db.commit()
+
+
+def start_accelerated_requirements(db: Session, room: AuctionRoom, participant: AuctionParticipant) -> tuple[bool, str]:
+    """Host initiates the Demand-Based Accelerated Auction requirement-collection phase."""
+    if not participant.is_host:
+        return False, "Only the room owner can start the Accelerated Auction."
+    if room.status not in ("live", "paused"):
+        return False, "Accelerated Auction can only be started during an active or paused auction."
+
+    if not room.accelerated_active:
+        room.normal_queue_backup_json = {
+            "lot_queue": list(room.lot_queue_json or []),
+            "current_lot_index": room.current_lot_index,
+            "round_number": room.round_number,
+            "unsold_ids": list(room.unsold_ids_json or []),
+        }
+    room.accelerated_active = True
+    room.accelerated_phase = "collecting_requirements"
+    room.accelerated_requirements_json = {}
+    room.status = "paused"
+    room.timer_ends_at = None
+    append_event(room, "system", "Host opened Demand-Based Accelerated Auction — teams may now submit role requirements.")
+    db.commit()
+    return True, "Accelerated Auction requirement collection started."
+
+
+def submit_accelerated_requirements(
+    db: Session,
+    room: AuctionRoom,
+    team: AuctionTeam,
+    requirements: dict[str, int],
+) -> tuple[bool, str]:
+    """Save a franchise's requested role counts, validated against remaining squad capacity."""
+    if not room.accelerated_active or room.accelerated_phase != "collecting_requirements":
+        return False, "Accelerated requirement collection is not currently open."
+
+    counts = get_team_squad_counts(db, room.id, team.id)
+    vacant = max(0, room.effective_max_squad - counts["total"])
+    cleaned: dict[str, int] = {}
+    valid_keys = {r["key"] for r in ACCELERATED_ROLES}
+    total_req = 0
+    for k, v in requirements.items():
+        if k in valid_keys and int(v) > 0:
+            cleaned[k] = int(v)
+            total_req += int(v)
+
+    if total_req > vacant:
+        return False, f"Requested {total_req} players, but {team.historical_code} only has {vacant} remaining squad slot(s)."
+
+    reqs = dict(room.accelerated_requirements_json or {})
+    reqs[str(team.id)] = cleaned
+    room.accelerated_requirements_json = reqs
+    db.commit()
+    return True, "Requirements saved."
+
+
+def launch_accelerated_round(db: Session, room: AuctionRoom, participant: AuctionParticipant) -> tuple[bool, str]:
+    """Build a deduplicated, randomized accelerated pool matching requested roles and start bidding."""
+    import random
+
+    if not participant.is_host:
+        return False, "Only the room owner can launch the Accelerated Round."
+    if not room.accelerated_active:
+        return False, "Accelerated mode is not active."
+
+    reqs = dict(room.accelerated_requirements_json or {})
+    requested_roles: set[str] = set()
+    for team_reqs in reqs.values():
+        for rk, cnt in (team_reqs or {}).items():
+            if int(cnt) > 0:
+                requested_roles.add(rk)
+
+    if not requested_roles:
+        return False, "At least one team must request a role requirement before launching."
+
+    acquired_ids = {
+        p.season_player_id
+        for p in db.query(AuctionPurchase).filter(AuctionPurchase.room_id == room.id).all()
+    }
+    eligible_sps = (
+        db.query(SeasonPlayer)
+        .filter(SeasonPlayer.season_id == room.season_id, SeasonPlayer.is_auction_eligible == True)  # noqa: E712
+        .order_by(SeasonPlayer.lot_order, SeasonPlayer.id)
+        .all()
+    )
+
+    matched_ids: list[int] = []
+    seen_ids: set[int] = set()
+    for sp in eligible_sps:
+        if sp.id in acquired_ids or sp.id in seen_ids:
+            continue
+        if any(player_matches_role(sp, rk) for rk in requested_roles):
+            matched_ids.append(sp.id)
+            seen_ids.add(sp.id)
+
+    if not matched_ids:
+        return False, "No eligible unbought players remain matching the requested roles."
+
+    room.accelerated_round_num = (room.accelerated_round_num or 0) + 1
+    rng = random.Random(f"{room.id}:{room.room_code}:accel:{room.accelerated_round_num}")
+    rng.shuffle(matched_ids)
+
+    room.lot_queue_json = matched_ids
+    room.unsold_ids_json = []
+    room.current_lot_index = 0
+    room.accelerated_phase = "bidding"
+    room.status = "live"
+    append_event(
+        room,
+        "system",
+        f"Accelerated Round #{room.accelerated_round_num} started with {len(matched_ids)} players matching requested roles!",
+    )
+    open_current_lot(db, room)
+    db.commit()
+    return True, f"Accelerated Round #{room.accelerated_round_num} launched."
+
+
+def end_accelerated_round(db: Session, room: AuctionRoom, participant: AuctionParticipant) -> tuple[bool, str]:
+    """End accelerated mode and restore the normal auction queue without losing state."""
+    if not participant.is_host:
+        return False, "Only the room owner can end the Accelerated Round."
+    if not room.accelerated_active:
+        return False, "Accelerated mode is not active."
+
+    backup = dict(room.normal_queue_backup_json or {})
+    acquired_ids = {
+        p.season_player_id
+        for p in db.query(AuctionPurchase).filter(AuctionPurchase.room_id == room.id).all()
+    }
+    restored_queue = [sid for sid in backup.get("lot_queue", []) if sid not in acquired_ids]
+    room.accelerated_active = False
+    room.accelerated_phase = "none"
+    room.lot_queue_json = restored_queue
+    room.current_lot_index = 0
+    room.round_number = backup.get("round_number", 1)
+    room.unsold_ids_json = [sid for sid in backup.get("unsold_ids", []) if sid not in acquired_ids]
+
+    if restored_queue:
+        room.status = "live"
+        open_current_lot(db, room)
+        append_event(room, "system", f"Returned to Normal Auction ({len(restored_queue)} players remaining).")
+    else:
+        room.status = "paused"
+        room.lot_phase = "pool_exhausted"
+        room.current_season_player_id = None
+        room.timer_ends_at = None
+        append_event(room, "system", "Accelerated Round ended. All pool players processed; host may end the auction.")
+    db.commit()
+    return True, "Accelerated Round ended."
 
 
 def _build_lot_forecast(sp: SeasonPlayer, team_payloads: list[dict], rule: AuctionRule) -> dict:
@@ -900,6 +1095,7 @@ def serialize_room_state(db: Session, room: AuctionRoom) -> dict:
     team_payloads = []
     for t in teams:
         counts = get_team_squad_counts(db, room.id, t.id)
+        budget_info = analyze_team_squad_and_budget(db, room, t)
         team_payloads.append(
             {
                 "id": t.id,
@@ -924,6 +1120,7 @@ def serialize_room_state(db: Session, room: AuctionRoom) -> dict:
                 "overseas_count": counts["overseas"],
                 "roles": counts["roles"],
                 "vacant_slots": max(0, room.effective_max_squad - counts["total"]),
+                "budget_analysis": budget_info,
                 "purchases": purchases_by_team.get(t.id, []),
             }
         )
@@ -954,9 +1151,11 @@ def serialize_room_state(db: Session, room: AuctionRoom) -> dict:
                 "is_finisher": sp.is_finisher,
                 "powerplay_bowler": sp.powerplay_bowler,
                 "death_bowler": sp.death_bowler,
+                "role_labels": get_detailed_role_labels(sp),
                 "rtm_eligible": bool(sp.rtm_eligible and rule.rtm_enabled and room.enable_rtm),
                 "previous_team_code": prev_team_code,
                 "next_valid_bid": next_bid,
+                "increment_step": get_bid_increment(room.current_bid, rule) if has_bid and room.current_bid is not None else 0.0,
                 "current_bid": round(room.current_bid, 2) if room.current_bid is not None else None,
                 "current_bidder_team_id": room.current_bidder_auction_team_id,
                 "final_winner_team_id": room.final_winner_auction_team_id,
@@ -1119,6 +1318,54 @@ def serialize_room_state(db: Session, room: AuctionRoom) -> dict:
         "sets": [{"name": k, "count": v} for k, v in sets_summary.items()],
     }
 
+    # Accelerated requirement progress dashboard
+    accel_reqs = dict(room.accelerated_requirements_json or {})
+    accel_progress: list[dict] = []
+    role_label_map = {r["key"]: r["label"] for r in ACCELERATED_ROLES}
+    for t in teams:
+        t_reqs = accel_reqs.get(str(t.id)) or {}
+        if not t_reqs:
+            continue
+        t_budget = next((tp["budget_analysis"] for tp in team_payloads if tp["id"] == t.id), None)
+        acq = t_budget["acquired_by_role"] if t_budget else {}
+        for rk, needed in t_reqs.items():
+            if int(needed) <= 0:
+                continue
+            accel_progress.append(
+                {
+                    "team_code": t.historical_code,
+                    "auction_team_id": t.id,
+                    "role_key": rk,
+                    "role_label": role_label_map.get(rk, rk),
+                    "needed": int(needed),
+                    "filled": min(int(needed), acq.get(rk, 0)),
+                }
+            )
+
+    # Accelerated requirement progress dashboard
+    accel_reqs = dict(room.accelerated_requirements_json or {})
+    accel_progress: list[dict] = []
+    role_label_map = {r["key"]: r["label"] for r in ACCELERATED_ROLES}
+    for t in teams:
+        t_reqs = accel_reqs.get(str(t.id)) or {}
+        if not t_reqs:
+            continue
+        t_budget = next((tp["budget_analysis"] for tp in team_payloads if tp["id"] == t.id), None)
+        acq = t_budget["acquired_by_role"] if t_budget else {}
+        for rk, needed in t_reqs.items():
+            if int(needed) <= 0:
+                continue
+            accel_progress.append(
+                {
+                    "team_code": t.historical_code,
+                    "auction_team_id": t.id,
+                    "role_key": rk,
+                    "role_label": role_label_map.get(rk, rk),
+                    "needed": int(needed),
+                    "filled": min(int(needed), acq.get(rk, 0)),
+                }
+            )
+
     return {
         "id": room.id,
         "room_code": room.room_code,
@@ -1165,6 +1412,7 @@ def serialize_room_state(db: Session, room: AuctionRoom) -> dict:
                 "is_host": p.is_host,
                 "is_ready": p.is_ready,
                 "is_connected": p.is_connected,
+                "auto_skip": bool(p.auto_skip),
                 "selected_team_id": next((t.id for t in teams if t.participant_id == p.id), None),
                 "selected_team_code": next((t.historical_code for t in teams if t.participant_id == p.id), None),
             }
@@ -1192,6 +1440,15 @@ def serialize_room_state(db: Session, room: AuctionRoom) -> dict:
             "upcoming_lots": upcoming_lots,
         },
         "pool_summary": pool_summary,
+        "ai_intelligence": analyze_ai_intelligence(db, room),
+        "accelerated": {
+            "active": bool(room.accelerated_active),
+            "phase": room.accelerated_phase,
+            "round_num": room.accelerated_round_num,
+            "roles_catalog": ACCELERATED_ROLES,
+            "requirements": accel_reqs,
+            "progress": accel_progress,
+        },
         "events": list(room.event_log_json or [])[-30:],
         "server_time": utcnow().isoformat(),
     }

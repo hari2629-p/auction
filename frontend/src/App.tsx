@@ -39,7 +39,12 @@ export const App: React.FC = () => {
       try {
         const msg = JSON.parse(event.data);
         if (msg.type === "state" && msg.data) {
-          setRoom(msg.data as RoomState);
+          const nextRoom = msg.data as RoomState;
+          setRoom(nextRoom);
+          if (nextRoom.status === "completed") {
+            setResultsRoomCode(nextRoom.room_code);
+            setScreen((prev) => (prev === "lobby" || prev === "auction" ? "lineup" : prev));
+          }
         }
       } catch {
         // ignore malformed frames
@@ -154,7 +159,7 @@ export const App: React.FC = () => {
         )}
 
         {screen === "squad" && room && (
-          <SquadPage room={room} participantId={participantId} />
+          <SquadPage room={room} participantId={participantId} onNavigate={setScreen} />
         )}
 
         {screen === "lineup" && room && (

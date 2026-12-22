@@ -8,6 +8,9 @@ import {
   Tooltip,
   ResponsiveContainer,
   Cell,
+  PieChart,
+  Pie,
+  Legend,
   RadarChart,
   PolarGrid,
   PolarAngleAxis,
@@ -15,14 +18,15 @@ import {
   Radar,
 } from "recharts";
 import { formatMoney, roleBadgeClass } from "../lib/format";
-import type { RoomState } from "../types";
+import type { AppScreen, RoomState } from "../types";
 
 interface SquadPageProps {
   room: RoomState;
   participantId: number;
+  onNavigate?: (s: AppScreen) => void;
 }
 
-export const SquadPage: React.FC<SquadPageProps> = ({ room, participantId }) => {
+export const SquadPage: React.FC<SquadPageProps> = ({ room, participantId, onNavigate }) => {
   const defaultTeamId =
     room.teams.find((t) => t.participant_id === participantId)?.id ?? room.teams[0]?.id;
   const [selectedId, setSelectedId] = useState<number>(defaultTeamId);
@@ -155,7 +159,15 @@ export const SquadPage: React.FC<SquadPageProps> = ({ room, participantId }) => 
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {room.status === "completed" && onNavigate && (
+            <button
+              onClick={() => onNavigate("lineup")}
+              className="gold-btn text-xs px-3 py-1.5 mr-2"
+            >
+              Manage Playing XI →
+            </button>
+          )}
           {room.teams.map((t) => (
             <button
               key={t.id}
@@ -258,6 +270,57 @@ export const SquadPage: React.FC<SquadPageProps> = ({ room, participantId }) => 
                 </BarChart>
               </ResponsiveContainer>
             </div>
+          </div>
+
+          <div className="broadcast-panel p-5 space-y-3">
+            <div className="text-xs font-semibold uppercase tracking-widest text-slate-300 flex items-center gap-1.5">
+              <Compass className="w-3.5 h-3.5 text-sky-400" /> Purse Allocation &amp; Safe Budget
+            </div>
+            {team.budget_analysis ? (
+              <div className="space-y-3">
+                <div className="h-48">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={[
+                          { name: "Spent", value: Math.max(0.01, team.budget_analysis.spent), color: "#64748b" },
+                          { name: "Min Reserve", value: Math.max(0.01, team.budget_analysis.minimum_reserve), color: "#f59e0b" },
+                          { name: "Safe Bidding Budget", value: Math.max(0.01, team.budget_analysis.safe_bidding_budget), color: "#10b981" },
+                        ]}
+                        dataKey="value"
+                        nameKey="name"
+                        innerRadius={45}
+                        outerRadius={72}
+                        paddingAngle={3}
+                      >
+                        <Cell fill="#64748b" />
+                        <Cell fill="#f59e0b" />
+                        <Cell fill="#10b981" />
+                      </Pie>
+                      <Tooltip
+                        formatter={(v: number) => formatMoney(v, room.rules.currency)}
+                        contentStyle={{ backgroundColor: "#0c1322", border: "1px solid #334155", borderRadius: 8, color: "#fff" }}
+                      />
+                      <Legend wrapperStyle={{ fontSize: 11 }} />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-center text-[11px]">
+                  <div className="bg-slate-950/70 border border-slate-800 rounded p-2">
+                    <div className="text-slate-400">Spent</div>
+                    <div className="font-bold text-slate-200">{formatMoney(team.budget_analysis.spent, room.rules.currency)}</div>
+                  </div>
+                  <div className="bg-slate-950/70 border border-slate-800 rounded p-2">
+                    <div className="text-slate-400">Min Reserve</div>
+                    <div className="font-bold text-amber-300">{formatMoney(team.budget_analysis.minimum_reserve, room.rules.currency)}</div>
+                  </div>
+                  <div className="bg-slate-950/70 border border-slate-800 rounded p-2">
+                    <div className="text-slate-400">Safe Budget</div>
+                    <div className="font-bold text-emerald-300">{formatMoney(team.budget_analysis.safe_bidding_budget, room.rules.currency)}</div>
+                  </div>
+                </div>
+              </div>
+            ) : null}
           </div>
 
           <div className="broadcast-panel p-5 space-y-3">
@@ -394,6 +457,52 @@ export const SquadPage: React.FC<SquadPageProps> = ({ room, participantId }) => 
           )}
         </div>
       </div>
+
+      {/* AI Auction Intelligence Dashboard */}
+      {room.ai_intelligence && room.ai_intelligence.length > 0 && (
+        <div className="broadcast-panel p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-semibold uppercase tracking-widest text-indigo-400">
+              AI Auction Intelligence Dashboard
+            </div>
+            <span className="text-[11px] text-slate-400">
+              Tracks AI purse utilization, completion reserves, unfilled roles, and spending efficiency.
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-slate-400 uppercase tracking-wider border-b border-slate-800">
+                  <th className="py-2 pr-3">AI Franchise</th>
+                  <th className="py-2 pr-2 text-right">Squad</th>
+                  <th className="py-2 pr-2 text-right">Spent</th>
+                  <th className="py-2 pr-2 text-right">Purse Left</th>
+                  <th className="py-2 pr-2 text-right">Min Reserve</th>
+                  <th className="py-2 pr-2 text-right">Safe Budget</th>
+                  <th className="py-2 pr-3">Unfilled Roles</th>
+                  <th className="py-2 text-right">Efficiency</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {room.ai_intelligence.map((ai) => (
+                  <tr key={ai.auction_team_id}>
+                    <td className="py-2 pr-3 font-semibold text-white">
+                      {ai.code} <span className="text-[10px] text-slate-400">({ai.ai_personality})</span>
+                    </td>
+                    <td className="py-2 pr-2 text-right text-slate-200">{ai.squad_size} ({ai.remaining_slots} left)</td>
+                    <td className="py-2 pr-2 text-right font-mono text-slate-300">{formatMoney(ai.spent, room.rules.currency)}</td>
+                    <td className="py-2 pr-2 text-right font-mono text-amber-300">{formatMoney(ai.remaining_purse, room.rules.currency)}</td>
+                    <td className="py-2 pr-2 text-right font-mono text-slate-400">{formatMoney(ai.minimum_reserve, room.rules.currency)}</td>
+                    <td className="py-2 pr-2 text-right font-mono text-emerald-300">{formatMoney(ai.safe_bidding_budget, room.rules.currency)}</td>
+                    <td className="py-2 pr-3 text-[11px] text-slate-300">{ai.unfilled_roles.join(", ") || "All covered"}</td>
+                    <td className="py-2 text-right font-bold text-sky-300">{ai.spending_efficiency}%</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

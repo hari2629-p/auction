@@ -48,6 +48,7 @@ export const AuctionRoomPage: React.FC<AuctionRoomPageProps> = ({
   const [copied, setCopied] = useState<boolean>(false);
   const [showLotBoard, setShowLotBoard] = useState<boolean>(false);
   const [showFinishConfirm, setShowFinishConfirm] = useState<boolean>(false);
+  const [accelDraft, setAccelDraft] = useState<Record<string, number>>({});
   const [lotBoard, setLotBoard] = useState<LotBoardItem[]>([]);
   const [lotFilter, setLotFilter] = useState<string>("all");
 
@@ -311,11 +312,31 @@ export const AuctionRoomPage: React.FC<AuctionRoomPageProps> = ({
               </button>
               <button
                 disabled={busy || Boolean(room.auction.skip_auction_vote?.active)}
-                onClick={() => runAction(() => api.initiateSkipEntireAuction(room.room_code, sessionToken))}
+                onClick={() =>
+                  runAction(async () => {
+                    const next = await api.initiateSkipEntireAuction(room.room_code, sessionToken);
+                    if (next.status === "completed") onNavigate("results");
+                    return next;
+                  })
+                }
                 className="secondary-btn text-xs px-3 py-1.5 flex items-center gap-1 text-indigo-300 border-indigo-500/40"
                 title="Initiate unanimous vote to skip remaining auction and let AI complete squads"
               >
                 <FastForward className="w-3.5 h-3.5" /> Skip Entire Auction
+              </button>
+              <button
+                disabled={busy}
+                onClick={() =>
+                  runAction(() =>
+                    room.accelerated?.active
+                      ? api.endAcceleratedRound(room.room_code, sessionToken)
+                      : api.startAccelerated(room.room_code, sessionToken)
+                  )
+                }
+                className="secondary-btn text-xs px-3 py-1.5 flex items-center gap-1 text-sky-300 border-sky-500/40"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                {room.accelerated?.active ? "End Accelerated" : "Accelerated Auction"}
               </button>
               <button
                 disabled={busy}
@@ -337,6 +358,20 @@ export const AuctionRoomPage: React.FC<AuctionRoomPageProps> = ({
                   <Play className="w-3.5 h-3.5 fill-current" /> Resume
                 </button>
               )}
+              <button
+                disabled={busy}
+                onClick={() =>
+                  runAction(() =>
+                    room.accelerated?.active
+                      ? api.endAcceleratedRound(room.room_code, sessionToken)
+                      : api.startAccelerated(room.room_code, sessionToken)
+                  )
+                }
+                className="secondary-btn text-xs px-3 py-1.5 flex items-center gap-1 text-sky-300 border-sky-500/40"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                {room.accelerated?.active ? "End Accelerated" : "Accelerated Auction"}
+              </button>
               <button
                 disabled={busy}
                 onClick={() => setShowFinishConfirm(true)}
@@ -365,30 +400,167 @@ export const AuctionRoomPage: React.FC<AuctionRoomPageProps> = ({
       )}
 
       {room.auction.skip_auction_vote?.active && (
-        <div className="bg-indigo-500/15 border border-indigo-400/50 text-indigo-100 px-4 py-3 rounded-lg text-xs flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <strong>Skip Entire Auction Vote Active:</strong> Waiting for unanimous human approval (
-            {room.participants
-              .map((p) => `${p.display_name}: ${room.auction.skip_auction_vote?.votes?.[String(p.id)] || (p.is_connected ? "pending" : "disconnected")}`)
-              .join(" · ")}
-            )
+        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="broadcast-panel max-w-lg w-full p-6 md:p-8 space-y-5 border-2 border-indigo-400/70 shadow-2xl shadow-indigo-500/20">
+            <div className="space-y-2">
+              <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-indigo-300">
+                <FastForward className="w-4 h-4" /> Unanimous Confirmation Required
+              </div>
+              <h2 className="font-display font-extrabold text-3xl text-white">
+                Skip Entire Remaining Auction?
+              </h2>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                The host has requested to skip the entire remaining auction. If <strong>every connected human participant</strong> agrees,
+                AI will automatically complete all franchises&apos; squads under IPL {room.season.year} purse, squad-size, overseas, and RTM rules.
+                Disconnected participants cannot approve.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Participant Approval Status</div>
+              <div className="grid sm:grid-cols-2 gap-2 text-xs">
+                {room.participants.map((p) => {
+                  const v = room.auction.skip_auction_vote?.votes?.[String(p.id)];
+                  return (
+                    <div
+                      key={p.id}
+                      className={`px-3 py-2 rounded-lg border flex items-center justify-between ${
+                        v === "agree"
+                          ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-200"
+                          : v === "reject"
+                          ? "bg-rose-500/15 border-rose-500/40 text-rose-200"
+                          : "bg-slate-900 border-slate-700 text-slate-200"
+                      }`}
+                    >
+                      <span className="font-semibold">{p.display_name}</span>
+                      <span className="font-mono text-[10px] uppercase">
+                        {v ? v : p.is_connected ? "Pending" : "Disconnected"}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-3 pt-2 border-t border-slate-800">
+              {!room.auction.skip_auction_vote?.votes?.[String(participantId)] ? (
+                <>
+                  <button
+                    disabled={busy}
+                    onClick={() => runAction(() => api.voteSkipEntireAuction(room.room_code, sessionToken, false))}
+                    className="secondary-btn text-xs px-4 py-2.5 border-rose-500/50 text-rose-200"
+                  >
+                    Reject &amp; Keep Auctioning
+                  </button>
+                  <button
+                    disabled={busy}
+                    onClick={() => runAction(() => api.voteSkipEntireAuction(room.room_code, sessionToken, true))}
+                    className="gold-btn text-xs px-5 py-2.5"
+                  >
+                    Agree &amp; Skip Entire Auction
+                  </button>
+                </>
+              ) : (
+                <div className="text-xs text-slate-400">
+                  Your vote is recorded. Waiting for remaining connected participants…
+                </div>
+              )}
+            </div>
           </div>
-          {!room.auction.skip_auction_vote?.votes?.[String(participantId)] && (
-            <div className="flex gap-2">
+        </div>
+      )}
+
+      {/* Demand-Based Accelerated Auction: Requirement Selection & Live Progress */}
+      {room.accelerated?.active && (
+        <div className="broadcast-panel p-5 border border-sky-500/40 bg-sky-500/5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-bold uppercase tracking-widest text-sky-400">
+                Demand-Based Accelerated Auction {room.accelerated.round_num > 0 ? `(Round #${room.accelerated.round_num})` : ""}
+              </div>
+              <p className="text-xs text-slate-300 mt-0.5">
+                {room.accelerated.phase === "collecting_requirements"
+                  ? "Select your franchise's remaining role requirements below. Host will launch the combined deduplicated pool."
+                  : "Accelerated round in progress! Progress updates automatically after every purchase or RTM claim."}
+              </p>
+            </div>
+            {isHost && (
+              <div className="flex gap-2">
+                {room.accelerated.phase === "collecting_requirements" && (
+                  <button
+                    disabled={busy}
+                    onClick={() => runAction(() => api.launchAcceleratedRound(room.room_code, sessionToken))}
+                    className="gold-btn text-xs px-4 py-2"
+                  >
+                    Launch Accelerated Round
+                  </button>
+                )}
+                <button
+                  disabled={busy}
+                  onClick={() => runAction(() => api.endAcceleratedRound(room.room_code, sessionToken))}
+                  className="secondary-btn text-xs px-3 py-2"
+                >
+                  Return to Normal Auction
+                </button>
+              </div>
+            )}
+          </div>
+
+          {room.accelerated.phase === "collecting_requirements" && myTeam && (
+            <div className="space-y-3 pt-2 border-t border-slate-800">
+              <div className="text-xs text-slate-300">
+                <strong>{myTeam.code}</strong> Remaining Capacity: <strong>{myTeam.vacant_slots}</strong> slots · Overseas left:{" "}
+                <strong>{Math.max(0, room.rules.max_overseas_in_squad - myTeam.overseas_count)}</strong>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {room.accelerated.roles_catalog.map((r) => (
+                  <label key={r.key} className="bg-slate-950/70 border border-slate-800 rounded-lg p-2 text-xs space-y-1">
+                    <div className="text-slate-300 font-medium">{r.label}</div>
+                    <input
+                      type="number"
+                      min={0}
+                      max={myTeam.vacant_slots}
+                      value={accelDraft[r.key] ?? room.accelerated?.requirements?.[String(myTeam.id)]?.[r.key] ?? 0}
+                      onChange={(e) => setAccelDraft((prev) => ({ ...prev, [r.key]: Math.max(0, Number(e.target.value)) }))}
+                      className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white"
+                    />
+                  </label>
+                ))}
+              </div>
               <button
                 disabled={busy}
-                onClick={() => runAction(() => api.voteSkipEntireAuction(room.room_code, sessionToken, true))}
-                className="gold-btn text-xs px-3 py-1.5"
+                onClick={() => runAction(() => api.submitAcceleratedRequirements(room.room_code, sessionToken, accelDraft))}
+                className="gold-btn text-xs px-4 py-2"
               >
-                Agree
+                Submit {myTeam.code} Requirements
               </button>
-              <button
-                disabled={busy}
-                onClick={() => runAction(() => api.voteSkipEntireAuction(room.room_code, sessionToken, false))}
-                className="secondary-btn text-xs px-3 py-1.5 border-rose-500/40 text-rose-200"
-              >
-                Reject
-              </button>
+            </div>
+          )}
+
+          {room.accelerated.progress.length > 0 && (
+            <div className="overflow-x-auto pt-2 border-t border-slate-800">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="text-left text-slate-400 uppercase tracking-wider border-b border-slate-800">
+                    <th className="py-1.5 pr-3">Team</th>
+                    <th className="py-1.5 pr-3">Requirement</th>
+                    <th className="py-1.5 pr-2 text-right">Needed</th>
+                    <th className="py-1.5 text-right">Filled</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70">
+                  {room.accelerated.progress.map((row, idx) => (
+                    <tr key={idx}>
+                      <td className="py-1.5 pr-3 font-semibold text-white">{row.team_code}</td>
+                      <td className="py-1.5 pr-3 text-slate-300">{row.role_label}</td>
+                      <td className="py-1.5 pr-2 text-right text-slate-200">{row.needed}</td>
+                      <td className={`py-1.5 text-right font-bold ${row.filled >= row.needed ? "text-emerald-300" : "text-amber-300"}`}>
+                        {row.filled}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </div>
@@ -525,10 +697,20 @@ export const AuctionRoomPage: React.FC<AuctionRoomPageProps> = ({
                         {lot.bowling_style && <span>• {lot.bowling_style}</span>}
                       </div>
                       <div className="flex flex-wrap gap-1.5 pt-1">
-                        {lot.is_opener && <span className="tag-pill">Opener</span>}
-                        {lot.is_finisher && <span className="tag-pill">Finisher</span>}
-                        {lot.powerplay_bowler && <span className="tag-pill">Powerplay</span>}
-                        {lot.death_bowler && <span className="tag-pill">Death Overs</span>}
+                        {(lot.role_labels?.positions || []).map((pos) => (
+                          <span key={pos} className="tag-pill border-sky-500/40 text-sky-200">{pos}</span>
+                        ))}
+                        {(lot.role_labels?.phases || []).map((ph) => (
+                          <span key={ph} className="tag-pill border-amber-500/40 text-amber-200">{ph}</span>
+                        ))}
+                        {!lot.role_labels && (
+                          <>
+                            {lot.is_opener && <span className="tag-pill">Opener</span>}
+                            {lot.is_finisher && <span className="tag-pill">Finisher</span>}
+                            {lot.powerplay_bowler && <span className="tag-pill">Powerplay</span>}
+                            {lot.death_bowler && <span className="tag-pill">Death Overs</span>}
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -919,6 +1101,18 @@ export const AuctionRoomPage: React.FC<AuctionRoomPageProps> = ({
                       </div>
                     </div>
 
+                    {myTeam.budget_analysis &&
+                      phase === "bidding" &&
+                      lot.next_valid_bid > myTeam.budget_analysis.safe_next_bid_budget &&
+                      myTeam.budget_analysis.players_required > 1 && (
+                        <div className="text-[11px] bg-amber-500/10 border border-amber-500/30 text-amber-200 rounded-lg px-3 py-2">
+                          <strong>Reserve Warning:</strong> You have {formatMoney(myTeam.remaining_purse, room.rules.currency)} remaining,
+                          but {formatMoney(myTeam.budget_analysis.reserve_after_one_buy, room.rules.currency)} should be reserved for your
+                          remaining {myTeam.budget_analysis.players_required - 1} minimum slot(s). Safe bidding budget:{" "}
+                          <strong>{formatMoney(myTeam.budget_analysis.safe_bidding_budget, room.rules.currency)}</strong>.
+                        </div>
+                      )}
+
                     {(room.auction.skipped_team_codes?.length || room.auction.all_humans_skipped) && phase === "bidding" && (
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-slate-900/80 border border-slate-800 rounded-lg px-3 py-1.5">
                         <span className="text-slate-400">
@@ -941,12 +1135,14 @@ export const AuctionRoomPage: React.FC<AuctionRoomPageProps> = ({
                       <button
                         disabled={!canBid || busy}
                         onClick={() => runAction(() => api.placeBid(room.room_code, sessionToken, lot.next_valid_bid))}
-                        className="gold-btn flex-1 min-w-[180px] flex items-center justify-center gap-2 text-base px-5 py-3 shadow-lg shadow-amber-400/10"
+                        className="gold-btn flex-1 min-w-[200px] flex items-center justify-center gap-2 text-base px-5 py-3 shadow-lg shadow-amber-400/10"
                       >
                         <Zap className="w-5 h-5" />
                         {lot.current_bidder_team_id === myTeam.id
                           ? "You Hold Highest Bid"
-                          : `Bid ${formatMoney(lot.next_valid_bid, room.rules.currency)}`}
+                          : `Bid ${formatMoney(lot.next_valid_bid, room.rules.currency)}${
+                              lot.increment_step ? ` (+${formatMoney(lot.increment_step, room.rules.currency)})` : ""
+                            }`}
                       </button>
 
                       <button
@@ -964,21 +1160,24 @@ export const AuctionRoomPage: React.FC<AuctionRoomPageProps> = ({
                         {room.auction.skipped_participant_ids?.includes(participantId) ? "Skipped ✓" : "Skip Player"}
                       </button>
 
-                      {quickJumps.map((j) => {
-                        const jumpAmt = Math.max(lot.next_valid_bid, (lot.current_bid ?? lot.base_price) + j.delta);
-                        const affordable = Boolean(canBid) && myTeam.remaining_purse >= jumpAmt;
+                      {(() => {
+                        const meP = room.participants.find((p) => p.id === participantId);
+                        const isAutoSkip = Boolean(meP?.auto_skip);
                         return (
                           <button
-                            key={j.label}
-                            disabled={!affordable || busy}
-                            onClick={() => runAction(() => api.placeBid(room.room_code, sessionToken, jumpAmt))}
-                            className="secondary-btn text-xs px-3 py-3 font-mono hover:border-amber-400/60"
-                            title={`Jump bid directly to ${formatMoney(jumpAmt, room.rules.currency)}`}
+                            disabled={busy}
+                            onClick={() => runAction(() => api.toggleAutoSkip(room.room_code, sessionToken, !isAutoSkip))}
+                            className={`text-xs px-3.5 py-3 rounded-lg border font-semibold transition-colors ${
+                              isAutoSkip
+                                ? "bg-indigo-500/25 border-indigo-400 text-indigo-200"
+                                : "bg-slate-900 border-slate-700 text-slate-300 hover:border-indigo-400/60"
+                            }`}
+                            title="Automatically skip eligible lots until turned off"
                           >
-                            {j.label}
+                            Auto-Skip: {isAutoSkip ? "ON" : "OFF"}
                           </button>
                         );
-                      })}
+                      })()}
                     </div>
                   </div>
                 ) : (
@@ -1068,13 +1267,19 @@ export const AuctionRoomPage: React.FC<AuctionRoomPageProps> = ({
             {room.teams.map((t) => {
               const isLeading = lot?.current_bidder_team_id === t.id;
               const isMine = t.participant_id === participantId;
+              const ownerP = room.participants.find((p) => p.id === t.participant_id);
               const pursePct = Math.min(100, (t.remaining_purse / Math.max(1, t.starting_purse)) * 100);
               return (
                 <div
                   key={t.id}
+                  style={
+                    isLeading
+                      ? { borderColor: t.primary_color, boxShadow: `0 0 18px ${t.primary_color}40` }
+                      : undefined
+                  }
                   className={`p-3 rounded-xl border transition-all ${
                     isLeading
-                      ? "bg-amber-400/10 border-amber-400"
+                      ? "bg-slate-900/95 border-2"
                       : isMine
                       ? "bg-slate-900 border-sky-500/60"
                       : "bg-[#0c1322] border-slate-800"
@@ -1087,10 +1292,21 @@ export const AuctionRoomPage: React.FC<AuctionRoomPageProps> = ({
                         style={{ backgroundColor: t.primary_color }}
                       />
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="font-display font-bold text-lg text-white leading-none">{t.code}</span>
+                          {isLeading && (
+                            <span
+                              className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase text-slate-950"
+                              style={{ backgroundColor: t.primary_color }}
+                            >
+                              Leading
+                            </span>
+                          )}
                           {isMine && (
                             <span className="px-1 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[9px] font-bold uppercase">You</span>
+                          )}
+                          {ownerP?.auto_skip && (
+                            <span className="px-1 py-0.5 rounded bg-indigo-500/20 text-indigo-300 text-[9px] font-bold uppercase">Auto-Skip</span>
                           )}
                           {t.is_disconnected_ai_takeover && (
                             <span className="px-1 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[9px] font-bold uppercase">AI Sub</span>
@@ -1098,7 +1314,7 @@ export const AuctionRoomPage: React.FC<AuctionRoomPageProps> = ({
                           {t.is_ai && <Bot className="w-3 h-3 text-slate-500 shrink-0" />}
                         </div>
                         <div className="text-[10px] text-slate-400 truncate">
-                          {t.squad_count} players · {t.overseas_count} OS
+                          {t.squad_count}/{room.settings.effective_min_squad} min · {t.overseas_count}/{room.rules.max_overseas_in_squad} OS
                           {room.settings.enable_rtm && room.rules.rtm_enabled ? ` · RTM ${t.rtm_cards_remaining}` : ""}
                         </div>
                       </div>

@@ -14,6 +14,8 @@ export const SeasonSelectPage: React.FC<SeasonSelectPageProps> = ({ onCreateRoom
   const [detail, setDetail] = useState<SeasonDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [coverage, setCoverage] = useState<Array<any>>([]);
+  const [showCoverage, setShowCoverage] = useState(false);
 
   useEffect(() => {
     api
@@ -23,6 +25,7 @@ export const SeasonSelectPage: React.FC<SeasonSelectPageProps> = ({ onCreateRoom
         setLoading(false);
       })
       .catch(() => setLoading(false));
+    api.getSeasonsCoverage().then(setCoverage).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -53,13 +56,63 @@ export const SeasonSelectPage: React.FC<SeasonSelectPageProps> = ({ onCreateRoom
         </div>
         <div className="flex items-center gap-3 text-xs">
           <span className="flex items-center gap-1.5 text-emerald-300">
-            <CheckCircle2 className="w-3.5 h-3.5" /> Verified Playable (4)
+            <CheckCircle2 className="w-3.5 h-3.5" /> Verified Playable ({actualSeasons.filter((s) => s.data_status === "verified_playable").length})
           </span>
           <span className="flex items-center gap-1.5 text-slate-400">
-            <Database className="w-3.5 h-3.5" /> Metadata Only (Incomplete)
+            <Database className="w-3.5 h-3.5" /> Metadata Only ({actualSeasons.filter((s) => s.data_status !== "verified_playable").length})
           </span>
+          <button
+            onClick={() => setShowCoverage((v) => !v)}
+            className="secondary-btn text-xs px-3 py-1.5 flex items-center gap-1"
+          >
+            <Database className="w-3.5 h-3.5 text-amber-400" /> {showCoverage ? "Hide" : "Data Coverage"}
+          </button>
         </div>
       </div>
+
+      {showCoverage && coverage.length > 0 && (
+        <div className="broadcast-panel p-5 space-y-3">
+          <div className="text-xs font-semibold uppercase tracking-widest text-amber-400">
+            Season Data Availability Dashboard (2008–2026)
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-slate-400 uppercase tracking-wider border-b border-slate-800">
+                  <th className="py-2 pr-3">Year</th>
+                  <th className="py-2 pr-2 text-right">Pool</th>
+                  <th className="py-2 pr-2 text-right">Retained</th>
+                  <th className="py-2 pr-2 text-right">Sold/Hist</th>
+                  <th className="py-2 pr-2 text-right">Unsold</th>
+                  <th className="py-2 pr-2 text-right">Repl.</th>
+                  <th className="py-2 pr-2 text-right">With Stats</th>
+                  <th className="py-2 pr-2 text-right">Coverage</th>
+                  <th className="py-2 text-right">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {coverage.map((c) => (
+                  <tr key={c.year} onClick={() => setSelectedYear(c.year)} className="cursor-pointer hover:bg-slate-900/50">
+                    <td className="py-1.5 pr-3 font-bold text-white">{c.year}</td>
+                    <td className="py-1.5 pr-2 text-right text-slate-200">{c.pool_size}</td>
+                    <td className="py-1.5 pr-2 text-right text-slate-300">{c.retained_count}</td>
+                    <td className="py-1.5 pr-2 text-right text-slate-300">{c.sold_count}</td>
+                    <td className="py-1.5 pr-2 text-right text-slate-400">{c.unsold_count}</td>
+                    <td className="py-1.5 pr-2 text-right text-slate-400">{c.replacement_count}</td>
+                    <td className="py-1.5 pr-2 text-right text-emerald-300">{c.season_stats_count}</td>
+                    <td className="py-1.5 pr-2 text-right font-mono text-amber-300">{c.completeness_pct}%</td>
+                    <td className="py-1.5 text-right">
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${c.data_status === "verified_playable" ? "bg-emerald-500/20 text-emerald-300" : "bg-slate-800 text-slate-400"}`}>
+                        {c.data_status}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {loading ? (
         <div className="broadcast-card p-12 text-center text-slate-400">Loading historical catalog…</div>

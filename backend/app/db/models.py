@@ -94,6 +94,23 @@ class Player(Base):
     batting_style: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
     bowling_style: Mapped[Optional[str]] = mapped_column(String(60), nullable=True)
     photo_url: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+    date_of_birth: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    source_ids_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+
+    aliases: Mapped[list["PlayerAlias"]] = relationship("PlayerAlias", back_populates="player", cascade="all, delete-orphan")
+
+
+class PlayerAlias(Base):
+    __tablename__ = "player_aliases"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    player_id: Mapped[int] = mapped_column(ForeignKey("players.id", ondelete="CASCADE"), nullable=False, index=True)
+    alias_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    normalized_name: Mapped[str] = mapped_column(String(120), unique=True, nullable=False, index=True)
+    source_name: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    player: Mapped["Player"] = relationship("Player", back_populates="aliases")
 
 
 # 5. season_players
@@ -257,6 +274,11 @@ class AuctionRoom(Base):
     ai_completion_progress_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     lineups_locked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     tournament_sim_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    accelerated_active: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    accelerated_round_num: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    accelerated_phase: Mapped[str] = mapped_column(String(32), default="none", nullable=False)
+    accelerated_requirements_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    normal_queue_backup_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -282,6 +304,7 @@ class AuctionParticipant(Base):
     is_host: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_ready: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_connected: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    auto_skip: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 

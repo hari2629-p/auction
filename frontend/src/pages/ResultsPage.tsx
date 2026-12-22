@@ -31,6 +31,8 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({ roomCode, onOpenLineup
   const [loading, setLoading] = useState(true);
   const [tourney, setTourney] = useState<TournamentSimulationPayload | null>(null);
   const [simBusy, setSimBusy] = useState(false);
+  const [simCount, setSimCount] = useState<number>(10);
+  const [selectedRunIdx, setSelectedRunIdx] = useState<number>(0);
 
   const load = (weights?: { performance: number; balance: number; depth: number }) => {
     setLoading(true);
@@ -59,8 +61,9 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({ roomCode, onOpenLineup
   const runTournamentSim = async () => {
     setSimBusy(true);
     try {
-      const res = await api.simulateTournament(roomCode, 30);
+      const res = await api.simulateTournament(roomCode, simCount);
       setTourney(res);
+      setSelectedRunIdx(0);
     } finally {
       setSimBusy(false);
     }
@@ -163,14 +166,25 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({ roomCode, onOpenLineup
               <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400/80" />
               <span>{results.distinctions.disclaimer}</span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {onOpenLineup && (
                 <button onClick={onOpenLineup} className="secondary-btn text-xs px-3.5 py-2 flex items-center gap-1.5 border-sky-500/40 text-sky-300">
                   <ClipboardList className="w-3.5 h-3.5" /> Manage Playing XI
                 </button>
               )}
+              <select
+                value={simCount}
+                onChange={(e) => setSimCount(Number(e.target.value))}
+                className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white"
+              >
+                <option value={1}>Single (1x)</option>
+                <option value={5}>5 Realities</option>
+                <option value={10}>10 Realities</option>
+                <option value={25}>25 Realities</option>
+                <option value={50}>50 Realities</option>
+              </select>
               <button disabled={simBusy} onClick={runTournamentSim} className="gold-btn text-xs px-4 py-2 flex items-center gap-1.5">
-                <Play className="w-3.5 h-3.5 fill-current" /> {simBusy ? "Simulating…" : "Simulate Tournament (30x)"}
+                <Play className="w-3.5 h-3.5 fill-current" /> {simBusy ? "Simulating…" : `Simulate (${simCount}x)`}
               </button>
             </div>
           </div>
@@ -311,7 +325,7 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({ roomCode, onOpenLineup
                       <div>
                         <div className="font-semibold text-white">{t.code}</div>
                         <div className="text-[10px] text-slate-400">
-                          {t.squad_size}/15 min ({t.rated_players_count} rated) {t.is_ai ? "• AI" : "• Human"}
+                          {t.squad_size}/15 min · {t.data_coverage_pct ?? 100}% stat coverage ({t.rated_players_count} rated, {t.estimated_count ?? 0} est.) {t.is_ai ? "• AI" : "• Human"}
                         </div>
                       </div>
                     </div>
@@ -438,7 +452,11 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({ roomCode, onOpenLineup
                       </td>
                       <td className="py-2 pr-2 text-right font-mono text-slate-300">{formatMoney(p.price, results.currency)}</td>
                       <td className="py-2 text-right font-semibold text-amber-300">
-                        {p.perf_score !== null ? p.perf_score : "Unrated"}
+                        <div>{p.perf_score !== null ? p.perf_score : "—"}</div>
+                        <div className="text-[9px] text-slate-400 uppercase">
+                          {p.rating_status || (p.rated ? "rated" : "estimated")}
+                          {p.confidence !== undefined ? ` (${Math.round(p.confidence * 100)}%)` : ""}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -696,6 +714,92 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({ roomCode, onOpenLineup
             <span>Most Effective Batting: <strong className="text-sky-300">{tourney.lineup_impact.most_effective_batting}</strong></span>
             <span>Most Effective Bowling: <strong className="text-emerald-300">{tourney.lineup_impact.most_effective_bowling}</strong></span>
           </div>
+
+          {/* Alternate Tournament Realities: Run-by-Run Inspector & Player Breakthroughs */}
+          {tourney.runs && tourney.runs.length > 0 && (() => {
+            const activeRun = tourney.runs[selectedRunIdx] || tourney.runs[0];
+            return (
+              <div className="pt-4 border-t border-slate-800 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold uppercase tracking-widest text-indigo-400">
+                      Alternate Realities Inspector ({tourney.runs.length} Runs)
+                    </div>
+                    <p className="text-[11px] text-slate-400">
+                      Inspect individual simulation runs, tournament awards, and why each franchise won or lost.
+                    </p>
+                  </div>
+                  <select
+                    value={selectedRunIdx}
+                    onChange={(e) => setSelectedRunIdx(Number(e.target.value))}
+                    className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
+                  >
+                    {tourney.runs.map((r, idx) => (
+                      <option key={r.run_id} value={idx}>
+                        Run #{r.run_id} — Champion: {r.champion_code}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Run Awards */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
+                  {[
+                    { label: "Champion", val: activeRun.champion_code },
+                    { label: "MVP", val: activeRun.awards?.mvp ? `${activeRun.awards.mvp.full_name} (${activeRun.awards.mvp.team_code})` : "—" },
+                    { label: "Best Batter", val: activeRun.awards?.best_batter ? `${activeRun.awards.best_batter.full_name} (${activeRun.awards.best_batter.runs}r)` : "—" },
+                    { label: "Best Bowler", val: activeRun.awards?.best_bowler ? `${activeRun.awards.best_bowler.full_name} (${activeRun.awards.best_bowler.wickets}w)` : "—" },
+                    { label: "Breakout Star", val: activeRun.awards?.breakout_player ? `${activeRun.awards.breakout_player.full_name}` : "—" },
+                    { label: "Underperformer", val: activeRun.awards?.biggest_underperformer ? `${activeRun.awards.biggest_underperformer.full_name}` : "—" },
+                  ].map((item) => (
+                    <div key={item.label} className="bg-slate-950/70 border border-slate-800 rounded-lg p-2.5">
+                      <div className="text-[10px] uppercase text-slate-400">{item.label}</div>
+                      <div className="font-semibold text-white truncate mt-0.5">{item.val}</div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Why Results Differ (Per-Franchise Explanations) */}
+                <div className="grid sm:grid-cols-2 gap-2 text-xs">
+                  {Object.entries(activeRun.team_narratives || {}).map(([code, msg]) => (
+                    <div key={code} className="bg-slate-950/60 border border-slate-800 rounded-lg px-3 py-2 text-slate-300">
+                      <strong className="text-amber-300">{code}:</strong> {msg}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Player Performance Across Alternate Realities */}
+                {tourney.player_realities && (
+                  <div className="grid md:grid-cols-3 gap-3 text-xs">
+                    <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-3 space-y-1">
+                      <div className="text-[10px] uppercase font-bold text-amber-400">Most Frequent MVPs</div>
+                      {tourney.player_realities.most_frequent_mvp.map((m) => (
+                        <div key={m.name} className="flex justify-between text-slate-300">
+                          <span>{m.name}</span><strong className="text-white">{m.count}x</strong>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-3 space-y-1">
+                      <div className="text-[10px] uppercase font-bold text-emerald-400">Most Frequent Breakouts</div>
+                      {tourney.player_realities.most_frequent_breakout.map((b) => (
+                        <div key={b.name} className="flex justify-between text-slate-300">
+                          <span>{b.name}</span><strong className="text-emerald-300">{b.count}x</strong>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-3 space-y-1">
+                      <div className="text-[10px] uppercase font-bold text-sky-400">Largest Form Variation</div>
+                      {tourney.player_realities.largest_variation.slice(0, 4).map((v) => (
+                        <div key={v.name} className="flex justify-between text-slate-300">
+                          <span>{v.name}</span><strong className="text-sky-300">{v.min_pts}–{v.max_pts}</strong>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
       )}
 

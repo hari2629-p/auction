@@ -178,19 +178,19 @@ def validate_bid(
     return ValidationResult(True, "Valid bid", "OK")
 
 
-def find_rtm_eligible_team(
+def check_rtm_eligibility(
     db: Session,
     room: AuctionRoom,
     rule: AuctionRule,
     sp: SeasonPlayer,
     winning_team: AuctionTeam,
     winning_bid: float,
-) -> Optional[AuctionTeam]:
-    """Return the AuctionTeam eligible to exercise RTM on this lot, or None."""
+) -> tuple[Optional[AuctionTeam], Optional[str]]:
+    """Check RTM eligibility and return (eligible_team, None) or (None, ineligibility_reason_if_applicable)."""
     if not room.enable_rtm or not rule.rtm_enabled:
-        return None
+        return None, None
     if not sp.rtm_eligible or not sp.previous_team_id:
-        return None
+        return None, None
 
     candidate = (
         db.query(AuctionTeam)
@@ -200,19 +200,29 @@ def find_rtm_eligible_team(
         )
         .first()
     )
-    if not candidate:
-        return None
-    if candidate.id == winning_team.id:
-        return None
-    if candidate.rtm_cards_remaining <= 0:
-        return None
+    if not candidate or candidate.id == winning_team.id or candidate.rtm_cards_remaining <= 0:
+        return None, None
+
     if candidate.remaining_purse + 1e-6 < winning_bid:
-        return None
+        return None, f"{candidate.historical_code}: Insufficient purse to exercise RTM."
 
     counts = get_team_squad_counts(db, room.id, candidate.id)
     if counts["total"] >= room.effective_max_squad:
-        return None
+        return None, f"{candidate.historical_code}: Squad limit reached; cannot exercise RTM."
     if sp.player.is_overseas and counts["overseas"] >= rule.max_overseas_in_squad:
-        return None
+        return None, f"{candidate.historical_code}: Overseas squad cap reached; cannot exercise RTM."
 
-    return candidate
+    return candidate, None
+
+
+def find_rtm_eligible_team(
+    db: Session,
+    room: AuctionRoom,
+    rule: AuctionRule,
+    sp: SeasonPlayer,
+    winning_team: AuctionTeam,
+    winning_bid: float,
+) -> Optional[AuctionTeam]:
+    """Return the AuctionTeam eligible to exercise RTM on this lot, or None."""
+    team, _ = check_rtm_eligibility(db, room, rule, sp, winning_team, winning_bid)
+    return team

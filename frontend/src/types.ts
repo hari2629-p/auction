@@ -102,6 +102,7 @@ export interface RoomParticipant {
   is_host: boolean;
   is_ready: boolean;
   is_connected: boolean;
+  auto_skip?: boolean;
   selected_team_id: number | null;
   selected_team_code: string | null;
 }
@@ -149,6 +150,26 @@ export interface RoomTeam {
   overseas_count: number;
   roles: Record<string, number>;
   vacant_slots: number;
+  budget_analysis?: {
+    starting_purse: number;
+    remaining_purse: number;
+    spent: number;
+    purse_used_pct: number;
+    minimum_reserve: number;
+    reserve_after_one_buy: number;
+    safe_bidding_budget: number;
+    safe_next_bid_budget: number;
+    squad_size: number;
+    min_squad_size: number;
+    max_squad_size: number;
+    players_required: number;
+    vacant_slots: number;
+    overseas_count: number;
+    max_overseas_in_squad: number;
+    remaining_overseas_slots: number;
+    acquired_by_role: Record<string, number>;
+    unfilled_roles: Array<{ key: string; label: string; have: number; needed: number }>;
+  };
   purchases: SquadPurchase[];
 }
 
@@ -169,9 +190,15 @@ export interface CurrentLot {
   is_finisher: boolean;
   powerplay_bowler: boolean;
   death_bowler: boolean;
+  role_labels?: {
+    primary: string;
+    positions: string[];
+    phases: string[];
+  };
   rtm_eligible: boolean;
   previous_team_code: string | null;
   next_valid_bid: number;
+  increment_step?: number;
   current_bid: number | null;
   current_bidder_team_id: number | null;
   final_winner_team_id?: number | null;
@@ -312,6 +339,36 @@ export interface RoomState {
     base_price_distribution: Record<string, number>;
     sets: Array<{ name: string; count: number }>;
   };
+  ai_intelligence?: Array<{
+    auction_team_id: number;
+    code: string;
+    name: string;
+    ai_personality: string;
+    remaining_purse: number;
+    spent: number;
+    purse_used_pct: number;
+    squad_size: number;
+    remaining_slots: number;
+    minimum_reserve: number;
+    safe_bidding_budget: number;
+    unfilled_roles: string[];
+    spending_efficiency: number;
+  }>;
+  accelerated?: {
+    active: boolean;
+    phase: string;
+    round_num: number;
+    roles_catalog: Array<{ key: string; label: string; target: number }>;
+    requirements: Record<string, Record<string, number>>;
+    progress: Array<{
+      team_code: string;
+      auction_team_id: number;
+      role_key: string;
+      role_label: string;
+      needed: number;
+      filled: number;
+    }>;
+  };
   server_time: string;
 }
 
@@ -330,6 +387,8 @@ export interface EvaluatedPlayer {
   team_name: string;
   perf_score: number | null;
   rated: boolean;
+  rating_status?: "rated" | "partially_rated" | "estimated" | "insufficient_data";
+  confidence?: number;
   bat_score: number | null;
   bowl_score: number | null;
   stat_note: string;
@@ -365,6 +424,10 @@ export interface EvaluatedTeam {
   remaining_purse: number;
   squad_size: number;
   rated_players_count: number;
+  partially_rated_count?: number;
+  estimated_count?: number;
+  insufficient_data_count?: number;
+  data_coverage_pct?: number;
   playing_xi: EvaluatedPlayer[];
   impact_sub: EvaluatedPlayer | null;
   squad: EvaluatedPlayer[];
@@ -586,6 +649,7 @@ export interface RoomLineupsResponse {
   room_code: string;
   season_year: number;
   lineups_locked: boolean;
+  all_humans_confirmed?: boolean;
   max_overseas_in_xi: number;
   max_overseas_in_squad: number;
   teams: Array<{
@@ -596,6 +660,7 @@ export interface RoomLineupsResponse {
     is_ai: boolean;
     ai_personality: string;
     participant_id: number | null;
+    is_confirmed?: boolean;
     squad: LineupPlayerItem[];
     lineup: {
       player_ids?: number[];
@@ -635,6 +700,19 @@ export interface TournamentSimulationPayload {
   }>;
   playoffs: Array<any>;
   sample_league_scorecards: Array<any>;
+  featured_awards?: Record<string, any>;
+  runs?: Array<{
+    run_id: number;
+    seed: string;
+    champion_code: string | null;
+    runner_up_code: string | null;
+    standings: Array<any>;
+    playoffs: Array<any>;
+    sample_league_scorecards: Array<any>;
+    awards: Record<string, any>;
+    team_narratives: Record<string, string>;
+    player_performances: Array<any>;
+  }>;
   probabilities: Array<{
     code: string;
     name: string;
@@ -644,16 +722,23 @@ export interface TournamentSimulationPayload {
     xi_overall_rating: number;
     auto_xi_rating: number;
     xi_delta_vs_auto: number;
+    titles?: number;
     win_probability: number;
     playoff_probability: number;
     expected_position: number;
     avg_points: number;
     expected_wins: number;
     expected_losses: number;
+    avg_nrr?: number;
     best_finish: number;
     worst_finish: number;
     consistency_spread: number;
   }>;
+  player_realities?: {
+    most_frequent_mvp: Array<{ name: string; count: number }>;
+    most_frequent_breakout: Array<{ name: string; count: number }>;
+    largest_variation: Array<{ name: string; min_pts: number; max_pts: number; spread: number }>;
+  };
   most_consistent_franchise: string | null;
   biggest_surprise_franchise: string | null;
   lineup_impact: {

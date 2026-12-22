@@ -44,18 +44,18 @@ PERSONALITY_LABELS = {
 }
 
 PERSONALITY_PROFILES = {
-    "aggressive": {"global": 0.70, "star_bonus": 1.04, "BAT": 1.03, "WK": 1.03, "AR": 1.04, "BOWL": 1.01, "max_purse_share": 0.21},
-    "economical": {"global": 0.52, "star_bonus": 0.85, "BAT": 1.00, "WK": 1.00, "AR": 1.02, "BOWL": 1.00, "max_purse_share": 0.14},
-    "balanced": {"global": 0.60, "star_bonus": 0.94, "BAT": 1.01, "WK": 1.02, "AR": 1.03, "BOWL": 1.02, "max_purse_share": 0.18},
-    "star_collector": {"global": 0.65, "star_bonus": 1.06, "BAT": 1.05, "WK": 1.04, "AR": 1.06, "BOWL": 0.96, "max_purse_share": 0.22},
-    "bowling_specialist": {"global": 0.60, "star_bonus": 0.92, "BAT": 0.92, "WK": 0.98, "AR": 1.04, "BOWL": 1.12, "max_purse_share": 0.18},
-    "batting_specialist": {"global": 0.60, "star_bonus": 0.95, "BAT": 1.12, "WK": 1.06, "AR": 1.02, "BOWL": 0.90, "max_purse_share": 0.18},
+    "aggressive": {"global": 0.86, "star_bonus": 1.12, "BAT": 1.04, "WK": 1.04, "AR": 1.05, "BOWL": 1.02, "max_purse_share": 0.25},
+    "economical": {"global": 0.68, "star_bonus": 0.92, "BAT": 1.00, "WK": 1.00, "AR": 1.03, "BOWL": 1.00, "max_purse_share": 0.18},
+    "balanced": {"global": 0.78, "star_bonus": 1.02, "BAT": 1.02, "WK": 1.03, "AR": 1.04, "BOWL": 1.03, "max_purse_share": 0.22},
+    "star_collector": {"global": 0.84, "star_bonus": 1.16, "BAT": 1.06, "WK": 1.05, "AR": 1.08, "BOWL": 0.98, "max_purse_share": 0.26},
+    "bowling_specialist": {"global": 0.78, "star_bonus": 1.00, "BAT": 0.94, "WK": 1.00, "AR": 1.05, "BOWL": 1.15, "max_purse_share": 0.22},
+    "batting_specialist": {"global": 0.78, "star_bonus": 1.02, "BAT": 1.15, "WK": 1.08, "AR": 1.03, "BOWL": 0.92, "max_purse_share": 0.22},
 }
 
 DIFFICULTY_PROFILES = {
-    "easy": {"valuation_noise": 0.24, "discipline": 0.62, "bid_probability": 0.42},
-    "medium": {"valuation_noise": 0.15, "discipline": 0.75, "bid_probability": 0.58},
-    "hard": {"valuation_noise": 0.08, "discipline": 0.88, "bid_probability": 0.74},
+    "easy": {"valuation_noise": 0.20, "discipline": 0.74, "bid_probability": 0.56},
+    "medium": {"valuation_noise": 0.12, "discipline": 0.88, "bid_probability": 0.76},
+    "hard": {"valuation_noise": 0.06, "discipline": 1.00, "bid_probability": 0.88},
 }
 
 
@@ -140,30 +140,38 @@ def compute_ai_valuation(
 
     # Deterministic per-(team, lot, round) tactical interest & variance
     rng = random.Random(f"{room.id}:{team.id}:{sp.id}:{room.round_number}")
-    # ~60% of AI teams tactically sit out already-covered roles and ~38% sit out non-stars
     tactical_interest = rng.random()
-    if role_count >= 1 and tactical_interest < 0.60:
-        return round(sp.base_price * 0.85, 2)
-    if not is_star and tactical_interest < 0.38:
-        return round(sp.base_price * 0.90, 2)
 
-    noise = 1.0 + rng.uniform(-diff["valuation_noise"], diff["valuation_noise"])
-
-    raw_val = base_anchor * personality["global"] * personality.get(role, 1.0) * need_mult * star_mult * stage_mult * os_mult * noise
-
-    # Purse protection & budget pacing per remaining slot
+    # Purse protection & dynamic surplus-aware budget pacing
     min_base = get_min_player_base_price(rule.currency)
     reserve = min_reserve_needed(counts["total"], room.effective_min_squad, min_base)
     hard_cap = max(0.0, team.remaining_purse - reserve)
     remaining_needed = max(1, room.effective_min_squad - counts["total"])
-    budget_pace_cap = (hard_cap / remaining_needed) * (1.80 if is_star else 1.30)
+    avg_per_slot = hard_cap / remaining_needed
+
+    # In accelerated mode or when team still needs slots, avoid sitting out needed roles
+    role_is_urgent = (role == "WK" and role_count == 0) or (role in ("BOWL", "AR", "BAT") and role_count < 2)
+    if not role_is_urgent and role_count >= 2 and tactical_interest < 0.42:
+        return round(sp.base_price * 0.88, 2)
+    if not is_star and not role_is_urgent and tactical_interest < 0.22:
+        return round(sp.base_price * 0.92, 2)
+
+    noise = 1.0 + rng.uniform(-diff["valuation_noise"], diff["valuation_noise"])
+    raw_val = base_anchor * personality["global"] * personality.get(role, 1.0) * need_mult * star_mult * stage_mult * os_mult * noise
+
+    # Dynamic purse-utilization boost: if team has high surplus per remaining slot, compete harder so purse isn't hoarded
+    if counts["total"] < room.effective_min_squad and avg_per_slot > sp.base_price * 2.5:
+        surplus_floor = avg_per_slot * (1.35 if is_star or role_is_urgent else 0.85)
+        raw_val = max(raw_val, min(surplus_floor, hard_cap * 0.45))
+
+    budget_pace_cap = avg_per_slot * (2.25 if is_star else (1.75 if role_is_urgent else 1.40))
     soft_cap = team.starting_purse * personality["max_purse_share"] * diff["discipline"]
 
-    # If the team still has lots of purse late in the auction, relax pace cap slightly
-    if progress > 0.65 and counts["total"] < max(3, room.effective_min_squad):
-        budget_pace_cap = max(budget_pace_cap, hard_cap * 0.70)
+    # Late in auction or when under minimum squad, relax pace cap so AI completes its squad
+    if (progress > 0.55 or room.accelerated_active) and counts["total"] < room.effective_min_squad:
+        budget_pace_cap = max(budget_pace_cap, hard_cap * 0.72)
 
-    final_max = min(raw_val, hard_cap, max(sp.base_price, soft_cap), max(sp.base_price * 1.5, budget_pace_cap))
+    final_max = min(raw_val, hard_cap, max(sp.base_price, soft_cap), max(sp.base_price * 1.6, budget_pace_cap))
     return round(final_max, 2)
 
 
@@ -204,7 +212,7 @@ def pick_ai_bidder(
     # Realistic pass chance when approaching ceiling (avoid aggressive escalation)
     willing.sort(key=lambda pair: pair[0], reverse=True)
     top_score, chosen = willing[0]
-    if top_score < 0.28 and random.random() > diff["bid_probability"]:
+    if top_score < 0.18 and random.random() > diff["bid_probability"]:
         return None
 
     return chosen, next_bid

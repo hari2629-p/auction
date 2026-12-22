@@ -131,55 +131,64 @@ export const LobbyRoomPage: React.FC<LobbyRoomPageProps> = ({
         </div>
       )}
 
-      {/* Unanimous Skip Entire Auction Vote Banner */}
+      {/* Unanimous Skip Entire Auction Modal */}
       {room.auction.skip_auction_vote?.active && (
-        <div className="broadcast-panel p-4 border border-indigo-500/50 bg-indigo-500/10 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="text-xs font-bold uppercase tracking-widest text-indigo-300">
-                Skip Entire Auction Vote — Unanimous Consent Required
+        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="broadcast-panel max-w-lg w-full p-6 md:p-8 space-y-5 border-2 border-indigo-400/70 shadow-2xl shadow-indigo-500/20">
+            <div className="space-y-2">
+              <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-indigo-300">
+                <FastForward className="w-4 h-4" /> Unanimous Confirmation Required
               </div>
-              <p className="text-xs text-slate-300 mt-0.5">
-                Host initiated automatic AI squad completion. Every connected human participant must agree.
+              <h2 className="font-display font-extrabold text-3xl text-white">
+                Skip Entire Remaining Auction?
+              </h2>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                The host initiated automatic AI squad completion. If <strong>every connected human participant</strong> agrees,
+                AI will complete all franchises&apos; squads under IPL {room.season.year} rules. Disconnected participants cannot approve.
               </p>
             </div>
-            {me && !room.auction.skip_auction_vote?.votes?.[String(me.id)] && (
-              <div className="flex gap-2">
-                <button
-                  disabled={busy}
-                  onClick={() => runAction(() => api.voteSkipEntireAuction(room.room_code, sessionToken, true))}
-                  className="gold-btn text-xs px-4 py-2"
-                >
-                  Agree &amp; Skip
-                </button>
-                <button
-                  disabled={busy}
-                  onClick={() => runAction(() => api.voteSkipEntireAuction(room.room_code, sessionToken, false))}
-                  className="secondary-btn text-xs px-4 py-2 border-rose-500/50 text-rose-200"
-                >
-                  Reject
-                </button>
-              </div>
-            )}
-          </div>
-          <div className="flex flex-wrap gap-2 text-xs">
-            {room.participants.map((p) => {
-              const v = room.auction.skip_auction_vote?.votes?.[String(p.id)];
-              return (
-                <span
-                  key={p.id}
-                  className={`px-2.5 py-1 rounded border ${
-                    v === "agree"
-                      ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
-                      : v === "reject"
-                      ? "bg-rose-500/15 border-rose-500/40 text-rose-300"
-                      : "bg-slate-900 border-slate-700 text-slate-300"
-                  }`}
-                >
-                  {p.display_name}: {v ? v.toUpperCase() : p.is_connected ? "PENDING" : "DISCONNECTED"}
-                </span>
-              );
-            })}
+            <div className="grid sm:grid-cols-2 gap-2 text-xs">
+              {room.participants.map((p) => {
+                const v = room.auction.skip_auction_vote?.votes?.[String(p.id)];
+                return (
+                  <div
+                    key={p.id}
+                    className={`px-3 py-2 rounded-lg border flex items-center justify-between ${
+                      v === "agree"
+                        ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-200"
+                        : v === "reject"
+                        ? "bg-rose-500/15 border-rose-500/40 text-rose-200"
+                        : "bg-slate-900 border-slate-700 text-slate-200"
+                    }`}
+                  >
+                    <span className="font-semibold">{p.display_name}</span>
+                    <span className="font-mono text-[10px] uppercase">{v ? v : p.is_connected ? "Pending" : "Disconnected"}</span>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-3 pt-2 border-t border-slate-800">
+              {me && !room.auction.skip_auction_vote?.votes?.[String(me.id)] ? (
+                <>
+                  <button
+                    disabled={busy}
+                    onClick={() => runAction(() => api.voteSkipEntireAuction(room.room_code, sessionToken, false))}
+                    className="secondary-btn text-xs px-4 py-2.5 border-rose-500/50 text-rose-200"
+                  >
+                    Reject &amp; Cancel
+                  </button>
+                  <button
+                    disabled={busy}
+                    onClick={() => runAction(() => api.voteSkipEntireAuction(room.room_code, sessionToken, true))}
+                    className="gold-btn text-xs px-5 py-2.5"
+                  >
+                    Agree &amp; Skip Entire Auction
+                  </button>
+                </>
+              ) : (
+                <div className="text-xs text-slate-400">Your vote is recorded. Waiting for remaining connected participants…</div>
+              )}
+            </div>
           </div>
         </div>
       )}

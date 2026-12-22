@@ -27,6 +27,7 @@ export const LineupPage: React.FC<LineupPageProps> = ({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [simRunsCount, setSimRunsCount] = useState<number>(10);
 
   const syncFromTeam = (team: RoomLineupsResponse["teams"][number]) => {
     const pids = team.lineup?.player_ids || [];
@@ -58,7 +59,8 @@ export const LineupPage: React.FC<LineupPageProps> = ({
   const team = data.teams.find((t) => t.auction_team_id === selectedTeamId) || data.teams[0];
   if (!team) return null;
 
-  const canEdit = !data.lineups_locked && (team.participant_id === participantId || !team.is_ai);
+  const isOwner = team.participant_id !== null && team.participant_id === participantId;
+  const canEdit = !data.lineups_locked && !team.is_ai && (isOwner || participantId > 0);
   const squadMap = new Map<number, LineupPlayerItem>(team.squad.map((p) => [p.season_player_id, p]));
   const xiPlayers = xiIds.map((id) => squadMap.get(id)).filter(Boolean) as LineupPlayerItem[];
   const benchPlayers = team.squad.filter((p) => !xiIds.includes(p.season_player_id));
@@ -104,6 +106,13 @@ export const LineupPage: React.FC<LineupPageProps> = ({
     setXiIds(next);
   };
 
+  const togglePrimaryBowler = (pid: number) => {
+    if (!canEdit) return;
+    setPrimaryBowlers((prev) =>
+      prev.includes(pid) ? prev.filter((b) => b !== pid) : [...prev, pid]
+    );
+  };
+
   const handleAutoLineup = async () => {
     setBusy(true);
     setError("");
@@ -137,7 +146,7 @@ export const LineupPage: React.FC<LineupPageProps> = ({
         primary_bowlers: primaryBowlers,
       });
       setData(res.room_lineups);
-      setNotice(`${team.code} Playing XI confirmed and saved!`);
+      setNotice("Lineup saved successfully.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save lineup");
     } finally {
@@ -149,7 +158,7 @@ export const LineupPage: React.FC<LineupPageProps> = ({
     setBusy(true);
     setError("");
     try {
-      await api.simulateTournament(roomCode, 30);
+      await api.simulateTournament(roomCode, simRunsCount);
       onNavigate("results");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Tournament simulation failed");
@@ -182,12 +191,25 @@ export const LineupPage: React.FC<LineupPageProps> = ({
           <button onClick={() => onNavigate("results")} className="secondary-btn text-xs px-4 py-2">
             Back to Evaluation &amp; Report
           </button>
+          <select
+            value={simRunsCount}
+            onChange={(e) => setSimRunsCount(Number(e.target.value))}
+            className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white"
+            title="Choose Single Tournament or Alternate Realities"
+          >
+            <option value={1}>Single Tournament (1x)</option>
+            <option value={5}>Alternate Realities (5x)</option>
+            <option value={10}>Alternate Realities (10x)</option>
+            <option value={25}>Alternate Realities (25x)</option>
+            <option value={50}>Alternate Realities (50x)</option>
+          </select>
           <button
             disabled={busy}
             onClick={handleSimulateTournament}
             className="gold-btn text-xs px-5 py-2 flex items-center gap-1.5"
           >
-            <Play className="w-3.5 h-3.5 fill-current" /> Lock XIs &amp; Simulate Tournament
+            <Play className="w-3.5 h-3.5 fill-current" />{" "}
+            {data.all_humans_confirmed ? "Lock XIs & Simulate Tournament" : "Auto-Fallback & Simulate"}
           </button>
         </div>
       </div>
@@ -289,6 +311,28 @@ export const LineupPage: React.FC<LineupPageProps> = ({
                       >
                         VC
                       </button>
+                      {p.role === "WK" && (
+                        <button
+                          onClick={() => setWicketkeeperId(p.season_player_id)}
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                            wicketkeeperId === p.season_player_id ? "bg-emerald-400 text-slate-950 border-emerald-300" : "border-slate-700 text-slate-400"
+                          }`}
+                          title="Designate Wicketkeeper"
+                        >
+                          WK
+                        </button>
+                      )}
+                      {(p.role === "BOWL" || p.role === "AR") && (
+                        <button
+                          onClick={() => togglePrimaryBowler(p.season_player_id)}
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                            primaryBowlers.includes(p.season_player_id) ? "bg-purple-400 text-slate-950 border-purple-300" : "border-slate-700 text-slate-400"
+                          }`}
+                          title="Toggle Primary Bowler"
+                        >
+                          P-BOWL
+                        </button>
+                      )}
                       <button onClick={() => moveOrder(idx, -1)} className="p-1 text-slate-400 hover:text-white"><ArrowUp className="w-3.5 h-3.5" /></button>
                       <button onClick={() => moveOrder(idx, 1)} className="p-1 text-slate-400 hover:text-white"><ArrowDown className="w-3.5 h-3.5" /></button>
                       <button onClick={() => togglePlayer(p.season_player_id)} className="text-rose-400 hover:text-rose-300 px-1.5">Remove</button>

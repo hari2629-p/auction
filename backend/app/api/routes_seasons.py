@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
-from app.db.models import Season, SeasonPlayer
+from app.db.models import PlayerStat, Retention, Season, SeasonPlayer
 
 router = APIRouter(prefix="/api/seasons", tags=["seasons"])
 
@@ -44,6 +44,37 @@ def list_seasons(db: Session = Depends(get_db)):
                 "max_overseas_in_squad": rule.max_overseas_in_squad if rule else 0,
                 "min_squad_size": rule.min_squad_size if rule else 0,
                 "max_squad_size": rule.max_squad_size if rule else 0,
+            }
+        )
+    return out
+
+
+@router.get("/coverage")
+def seasons_coverage(db: Session = Depends(get_db)):
+    """Return data availability & completeness metrics for every season (2008–2026)."""
+    seasons = db.query(Season).filter(Season.is_pre_ipl == False).order_by(Season.year.asc()).all()  # noqa: E712
+    out = []
+    for s in seasons:
+        sps = db.query(SeasonPlayer).filter(SeasonPlayer.season_id == s.id).all()
+        total_pool = len(sps)
+        retained_cnt = db.query(Retention).filter(Retention.season_id == s.id).count()
+        sold_cnt = sum(1 for sp in sps if sp.historical_team_code and not sp.is_retained_historically)
+        unsold_cnt = sum(1 for sp in sps if "unsold" in (sp.lot_set or "").lower())
+        rep_cnt = sum(1 for sp in sps if "replacement" in (sp.lot_set or "").lower())
+        stats_cnt = db.query(PlayerStat).filter(PlayerStat.season_id == s.id, PlayerStat.stats_available == True).count()  # noqa: E712
+        completeness = round((stats_cnt / max(1, total_pool)) * 100.0, 1) if total_pool > 0 else 0.0
+        out.append(
+            {
+                "year": s.year,
+                "name": s.name,
+                "data_status": s.data_status,
+                "pool_size": total_pool,
+                "retained_count": retained_cnt,
+                "sold_count": sold_cnt,
+                "unsold_count": unsold_cnt,
+                "replacement_count": rep_cnt,
+                "season_stats_count": stats_cnt,
+                "completeness_pct": completeness,
             }
         )
     return out

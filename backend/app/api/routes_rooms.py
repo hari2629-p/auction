@@ -6,6 +6,8 @@ from sqlalchemy.orm import Session
 from app.db.database import get_db
 from app.db.models import AuctionParticipant, AuctionRoom, AuctionTeam
 from app.schemas.api_schemas import (
+    AcceleratedRequirementsRequest,
+    AutoSkipRequest,
     BidRequest,
     CreateRoomRequest,
     HostActionRequest,
@@ -20,15 +22,20 @@ from app.schemas.api_schemas import (
 from app.services.auction_engine import (
     close_current_lot,
     complete_auction,
+    end_accelerated_round,
     initiate_skip_entire_auction,
+    launch_accelerated_round,
     pause_auction,
     place_bid,
     resolve_rtm_counter,
     resolve_rtm_decision,
     resume_auction,
     serialize_room_state,
+    set_participant_auto_skip,
     skip_player,
+    start_accelerated_requirements,
     start_auction,
+    submit_accelerated_requirements,
     vote_skip_entire_auction,
 )
 from app.services.multiplayer import create_room, join_room, select_franchise, ws_manager
@@ -283,6 +290,21 @@ async def api_skip_player(code: str, body: HostActionRequest, db: Session = Depe
     return state
 
 
+@router.post("/{code}/auto-skip")
+async def api_auto_skip(code: str, body: AutoSkipRequest, db: Session = Depends(get_db)):
+    room = _get_room_or_404(db, code)
+    participant = _get_participant_or_403(db, room, body.session_token)
+    ok, msg, all_skipped = set_participant_auto_skip(db, room, participant, body.auto_skip)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    if all_skipped and room.status == "live" and room.lot_phase == "bidding":
+        ws_manager.reset_ai_cooldown(room.room_code, delay_seconds=0.25)
+    db.refresh(room)
+    state = serialize_room_state(db, room)
+    await ws_manager.broadcast_state(room.room_code, state)
+    return state
+
+
 @router.post("/{code}/skip-auction/initiate")
 async def api_initiate_skip_entire_auction(code: str, body: HostActionRequest, db: Session = Depends(get_db)):
     room = _get_room_or_404(db, code)
@@ -303,6 +325,67 @@ async def api_vote_skip_entire_auction(code: str, body: SkipEntireVoteRequest, d
     room = _get_room_or_404(db, code)
     participant = _get_participant_or_403(db, room, body.session_token)
     ok, msg, _ = vote_skip_entire_auction(db, room, participant, body.agree)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    db.refresh(room)
+    state = serialize_room_state(db, room)
+    await ws_manager.broadcast_state(room.room_code, state)
+    return state
+
+
+@router.post("/{code}/accelerated/start")
+async def api_accelerated_start(code: str, body: HostActionRequest, db: Session = Depends(get_db)):
+    room = _get_room_or_404(db, code)
+    participant = _get_participant_or_403(db, room, body.session_token)
+    ok, msg = start_accelerated_requirements(db, room, participant)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    db.refresh(room)
+    state = serialize_room_state(db, room)
+    await ws_manager.broadcast_state(room.room_code, state)
+    return state
+
+
+@router.post("/{code}/accelerated/requirements")
+async def api_accelerated_requirements(code: str, body: AcceleratedRequirementsRequest, db: Session = Depends(get_db)):
+    room = _get_room_or_404(db, code)
+    participant = _get_participant_or_403(db, room, body.session_token)
+    team = (
+        db.query(AuctionTeam)
+        .filter(AuctionTeam.room_id == room.id, AuctionTeam.participant_id == participant.id)
+        .first()
+    )
+    if not team:
+        raise HTTPException(status_code=400, detail="You must control a franchise to submit requirements.")
+    ok, msg = submit_accelerated_requirements(db, room, team, body.requirements)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    db.refresh(room)
+    state = serialize_room_state(db, room)
+    await ws_manager.broadcast_state(room.room_code, state)
+    return state
+
+
+@router.post("/{code}/accelerated/launch")
+async def api_accelerated_launch(code: str, body: HostActionRequest, db: Session = Depends(get_db)):
+    room = _get_room_or_404(db, code)
+    participant = _get_participant_or_403(db, room, body.session_token)
+    ok, msg = launch_accelerated_round(db, room, participant)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    ws_manager.ensure_room_loop(room.room_code)
+    ws_manager.reset_ai_cooldown(room.room_code, delay_seconds=1.1)
+    db.refresh(room)
+    state = serialize_room_state(db, room)
+    await ws_manager.broadcast_state(room.room_code, state)
+    return state
+
+
+@router.post("/{code}/accelerated/end")
+async def api_accelerated_end(code: str, body: HostActionRequest, db: Session = Depends(get_db)):
+    room = _get_room_or_404(db, code)
+    participant = _get_participant_or_403(db, room, body.session_token)
+    ok, msg = end_accelerated_round(db, room, participant)
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
     db.refresh(room)
