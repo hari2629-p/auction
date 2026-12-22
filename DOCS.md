@@ -2,9 +2,14 @@
 
 ## 1. Overview
 
-The **IPL Historical Auction Simulator** is an authoritative multiplayer web application that lets up to **8 human players** (with strategic AI franchises filling remaining slots) run historical Indian Premier League (IPL) player auctions across seasons **2007–2026** (with verified playable datasets for **2008**, **2016**, **2018**, and **2025**).
+The **IPL Historical Auction Simulator** is an authoritative multiplayer web application that lets up to **8 human players** (with strategic AI franchises filling remaining slots) run historical Indian Premier League (IPL) player auctions across **2007–2026**, with **all 19 IPL seasons (2008–2026)** playable using verified historical datasets and **2007** accurately represented as a pre-IPL setup entry.
 
-Every auction enforces season-specific rules—purse currency (`INR` Lakhs/Crores or `USD` Thousands/Millions), squad size caps, overseas limits, retentions, Right to Match (RTM) cards, and 2025+ final counter-bid rules—and concludes with a multi-factor, retrospective evaluation using **actual corresponding-season statistics**, reproducible scenario simulations, and a per-franchise season report.
+The complete gameplay progression follows:
+1. **Lobby & Auction Setup** (with dynamic **Auction Manual** and **Skip Entire Auction** unanimous-consent voting)
+2. **Live Auction** (IPL-style bid increments, **Skip Player**, **Auto-Skip** toggle, **Demand-Based Accelerated Auction**, classic & 2025+ **RTM** with automatic pass on insufficient purse)
+3. **Squad Management Intelligence** (Purse Allocation Doughnut Chart, Safe Bidding Budget, role gap analysis, AI Intelligence Dashboard)
+4. **Playing XI Builder & Confirmation** (Manual 11-player lineup + batting order + C/VC/WK/bowlers, **Auto Lineup**, season-specific overseas XI enforcement)
+5. **Dynamic Tournament Simulation & Alternate Realities** (`1x / 5x / 10x / 25x / 50x` reproducible runs, match scorecards, player breakthroughs, probability comparison, and **Actual Historical Standings** kept strictly separate)
 
 ---
 
@@ -14,7 +19,7 @@ Every auction enforces season-specific rules—purse currency (`INR` Lakhs/Crore
 | --- | --- |
 | **Backend** | Python, FastAPI, Uvicorn, SQLAlchemy 2.0, Pydantic v2, WebSockets, SQLite / PostgreSQL (`psycopg2-binary`) |
 | **Frontend** | React 18, TypeScript 5.6, Vite 6, Tailwind CSS 3.4, Recharts, Lucide React |
-| **Testing** | `pytest`, `pytest-asyncio`, `httpx` (FastAPI `TestClient`), `tsc --noEmit` |
+| **Testing** | `pytest` (22 tests), `pytest-asyncio`, `httpx` (FastAPI `TestClient`), `tsc --noEmit` |
 
 ---
 
@@ -25,140 +30,160 @@ auction/
 ├── backend/
 │   ├── app/
 │   │   ├── api/
-│   │   │   ├── routes_results.py     # Results, reweighting, and completed room history
-│   │   │   ├── routes_rooms.py       # Room lifecycle, bidding, skip, RTM, pause/resume, finish
-│   │   │   ├── routes_seasons.py     # Season catalog and season detail endpoints
+│   │   │   ├── routes_results.py     # Results, reweighting, lineups, tournament sim & history
+│   │   │   ├── routes_rooms.py       # Room lifecycle, bidding, skip, auto-skip, skip-auction, accelerated, RTM
+│   │   │   ├── routes_seasons.py     # Season catalog, /coverage dashboard, and season details
 │   │   │   └── ws.py                 # WebSocket room synchronization & disconnect AI takeover
 │   │   ├── data/
 │   │   │   ├── players_2008.py       # Verified 2008 inaugural auction dataset
 │   │   │   ├── players_2016.py       # Verified 2016 dataset
-│   │   │   ├── players_2018.py       # Verified 2018 pool (222 players, retentions, Cricsheet stats, standings)
+│   │   │   ├── players_2018.py       # Verified 2018 pool (222+ players, retentions, Cricsheet stats, standings)
 │   │   │   ├── players_2025.py       # Verified 2025 mega auction dataset
-│   │   │   ├── seasons_catalog.py    # 2007–2026 season metadata, franchises, and auction rules
-│   │   │   └── seed.py               # Idempotent DB seeder & lightweight SQLite schema migrations
+│   │   │   ├── seasons_catalog.py    # 2007–2026 season metadata, franchises, rules, and bid increments
+│   │   │   └── seed.py               # Idempotent DB seeder, canonical player resolution & SQLite migrations
 │   │   ├── db/
 │   │   │   ├── database.py           # SQLAlchemy engine & session management
-│   │   │   └── models.py             # 14 ORM tables (seasons, teams, players, rooms, bids, purchases, results)
+│   │   │   └── models.py             # 15 ORM tables (incl. player_aliases, rooms, purchases, results)
 │   │   ├── schemas/
-│   │   │   └── api_schemas.py        # Pydantic request/response schemas
+│   │   │   └── api_schemas.py        # Pydantic v2 request/response schemas
 │   │   ├── services/
-│   │   │   ├── ai_engine.py          # 6 AI personalities, 3 difficulties, valuation & RTM decisions
-│   │   │   ├── auction_engine.py     # Authoritative auction state machine, RTM ownership, skip logic
-│   │   │   ├── evaluation_engine.py  # Multi-factor scoring, 7 scenario sims, franchise season reports
-│   │   │   ├── multiplayer.py        # Room creation/joining, WebSocket manager & async tick loop
-│   │   │   └── rule_engine.py        # Purse, reserve, overseas, squad-cap, and RTM validation
+│   │   │   ├── ai_engine.py          # Surplus-aware AI bidding, 6 personalities, 3 difficulties, AI squad completion
+│   │   │   ├── auction_engine.py     # Authoritative state machine, RTM ownership, skip/auto-skip, accelerated mode
+│   │   │   ├── evaluation_engine.py  # 4-tier player ratings, multi-factor scoring, 7 scenario sims, season reports
+│   │   │   ├── multiplayer.py        # Room creation/joining, WebSocket manager, vote timeout & async tick loop
+│   │   │   ├── player_identity.py    # Canonical player IDs, PlayerAlias resolution & duplicate consolidation
+│   │   │   ├── rule_engine.py        # Purse, reserve, overseas, squad-cap, IPL increment & RTM eligibility checks
+│   │   │   ├── squad_analysis.py     # Shared 10-role analysis, safe bidding budget, role labels & AI intelligence
+│   │   │   └── tournament_engine.py  # Playing XI validation, Auto XI, dynamic match sim & Alternate Realities
 │   │   ├── config.py                 # DB URL, CORS origins, player/timer constants
 │   │   └── main.py                   # FastAPI app entrypoint & lifespan seeder
 │   ├── scripts/
-│   │   └── import_2018_data.py       # Automated Wikipedia + Cricsheet scraper/importer for IPL 2018
+│   │   ├── import_2018_data.py       # Automated Wikipedia + Cricsheet scraper/importer for IPL 2018
+│   │   └── import_all_seasons.py     # Reusable Cricsheet ingestion pipeline expanding 2008–2026
 │   ├── tests/
-│   │   ├── test_auction_mvp.py       # Core MVP, rules, RTM, AI, and API integration tests
-│   │   └── test_2018_complete.py     # IPL 2018 pool, RTM attribution, skip, scenarios & report tests
+│   │   ├── test_auction_mvp.py       # Core MVP, rules, RTM, AI, and API integration tests (8 tests)
+│   │   ├── test_2018_complete.py     # 2018 pool, RTM attribution, skip, scenarios & report tests (4 tests)
+│   │   ├── test_upgrade_features.py  # Skip Entire Auction, randomization, Playing XI & 2018/2025 sims (3 tests)
+│   │   ├── test_new_requirements.py  # Canonical identity, accelerated auction, budget & 4-tier ratings (4 tests)
+│   │   └── test_gameplay_upgrade.py  # Auto-Skip, RTM purse auto-pass, role labels & 25-seed realities (3 tests)
 │   ├── Dockerfile
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
 │   │   ├── components/
-│   │   │   ├── Navbar.tsx            # Top navigation bar
+│   │   │   ├── Navbar.tsx            # Top navigation bar (incl. Playing XI link)
 │   │   │   └── PlayerAvatar.tsx      # Player avatar / initials badge
 │   │   ├── lib/
 │   │   │   ├── format.ts             # Currency formatting (₹ Lakhs/Cr, $K/$M) & role badges
 │   │   │   └── sound.ts              # Auction sound effects
 │   │   ├── pages/
 │   │   │   ├── LandingPage.tsx       # Home landing view
-│   │   │   ├── SeasonSelectPage.tsx  # Historical season selector (2007–2026)
+│   │   │   ├── SeasonSelectPage.tsx  # Historical season selector + Data Availability Dashboard (2008–2026)
 │   │   │   ├── LobbyBrowserPage.tsx  # Browse/create/join rooms
-│   │   │   ├── LobbyRoomPage.tsx     # Franchise selection, AI config & ready-up
+│   │   │   ├── LobbyRoomPage.tsx     # Franchise picker, AI config, Auction Manual & Skip Entire Auction modal
 │   │   │   ├── RetentionsPage.tsx    # Historical retentions & draft picks viewer
-│   │   │   ├── AuctionRoomPage.tsx   # Live auction room (bid, skip, RTM, host controls, lot board)
-│   │   │   ├── SquadPage.tsx         # Franchise squad breakdown
-│   │   │   ├── ResultsPage.tsx       # Rankings, metric guide, scenarios, season reports & standings
+│   │   │   ├── AuctionRoomPage.tsx   # Live auction (IPL Bid button, Skip, Auto-Skip, Accelerated, RTM, Team UI)
+│   │   │   ├── SquadPage.tsx         # Squad Intelligence (Pie/Radar/Bar charts, Role Tips, AI Intelligence)
+│   │   │   ├── LineupPage.tsx        # Post-Auction Playing XI Builder & Confirmation
+│   │   │   ├── ResultsPage.tsx       # Evaluation, Scenarios, Season Reports, Alternate Realities & Standings
 │   │   │   └── HistoryPage.tsx       # Completed auction history
 │   │   ├── api.ts                    # REST & WebSocket client
-│   │   ├── App.tsx                   # Top-level state & WebSocket subscription
+│   │   ├── App.tsx                   # Top-level state, WebSocket sync & Stage transitions
 │   │   └── types.ts                  # TypeScript interfaces
-│   ├── package.json
-│   └── vite.config.ts
-├── docker-compose.yml
+├── DOCS.md
 ├── README.md
+├── docker-compose.yml
 └── start.ps1
 ```
 
 ---
 
-## 4. Database Schema
+## 4. Database Schema & Canonical Identity
 
-Defined in `backend/app/db/models.py` across 14 tables:
-- **Historical & Reference Data:** `seasons`, `teams`, `season_teams`, `players`, `season_players`, `player_stats`, `auction_rules`, `retentions`
+Defined in `backend/app/db/models.py` across **15 tables**:
+- **Historical & Reference Data:** `seasons`, `teams`, `season_teams`, `players`, `player_aliases`, `season_players`, `player_stats`, `auction_rules`, `retentions`
 - **Multiplayer & Live State:** `auction_rooms`, `auction_participants`, `auction_teams`, `bids`, `auction_purchases`, `auction_results`
 
-Key invariants enforced at both the database and application layers:
-- `uq_purchase_room_player` prevents any player from being purchased twice in the same room.
+### Canonical Player Identity (`player_identity.py`)
+- `resolve_canonical_player` normalizes names, checks `player_aliases` and `KNOWN_CANONICAL_ALIASES` (e.g., `JP Duminy` → `Jean-Paul Duminy`, `Surya Kumar Yadav` → `Suryakumar Yadav`), and checks nationality compatibility before merging so different players with similar names are never falsely merged.
+- `consolidate_duplicate_players` runs on startup in `seed_all` to merge any duplicate `Player` rows and re-point `SeasonPlayer`, `PlayerStat`, `Retention`, `AuctionPurchase`, and `Bid` foreign keys.
+
+### Ownership & State Invariants
+- `uq_purchase_room_player` prevents any player from being purchased twice in a room.
 - `AuctionPurchase` tracks `auction_team_id` (final owner), `highest_bidding_team_id` (original high bidder), and `rtm_claiming_team_id` (RTM claimer) separately.
-- Missing historical stats are stored as `NULL` with `stats_available=False` and are never coerced to `0`.
+- `AuctionRoom` stores `skip_auction_vote_json`, `ai_completion_progress_json`, `accelerated_*` state, `lineups_locked`, and `tournament_sim_json`.
+- `AuctionTeam` stores `submitted_xi_json` for the confirmed Playing XI.
+- `AuctionParticipant` stores `auto_skip` for per-participant automatic lot skipping.
 
 ---
 
-## 5. Auction Engine & Rules
+## 5. Auction Engine, Rules & AI
 
-### Room & Lobby
-- Up to `MAX_HUMAN_PLAYERS = 8` human participants per room; remaining franchises are controlled by AI.
-- Supports `historical` or `scaled` purse modes, `auto` (Bot Auto-Close) or `manual` (Host Hammer) modes, and `easy` / `medium` / `hard` AI difficulties.
-- Disconnected human players are temporarily managed by AI (`is_disconnected_ai_takeover`) and automatically reclaim control on WebSocket reconnect.
+### Bidding, IPL Increments & Reserve Guard
+- **Authoritative IPL Increments:** Fixed quick-jump buttons (`+50L`, `+1 Cr`, `+2 Cr`) were replaced by a single **Bid ₹X (+step)** button driven by `rule.bid_increments_json` (`get_next_valid_bid` / `get_bid_increment`).
+- **Minimum Squad Target & Safe Bidding Budget:** `effective_min_squad = 15`, `effective_max_squad = max(15, rule.max_squad_size)`. `squad_analysis.py` computes `Safe Bidding Budget = Remaining Purse - Minimum Required Reserve` and surfaces a non-blocking **Reserve Warning** when a bid exceeds safe budget.
+- **Overseas Limits:** Enforced consistently across live bids, RTM, AI bidding, AI squad completion (`max_overseas_in_squad`), and Playing XI selection (`max_overseas_in_xi`).
 
-### Bidding, Skip Player & AI Behaviour
-- **Minimum Squad Target:** `effective_min_squad = 15`, `effective_max_squad = max(15, rule.max_squad_size)`. Purse reserve checks prevent teams from spending funds needed to fill remaining minimum slots.
-- **Skip Player (`POST /api/rooms/{code}/skip`):**
-  - Any human participant can skip the current player independently without affecting other human bidders.
-  - When all active human participants skip, the player is **not** marked unsold immediately; AI franchises evaluate their purse, role needs, overseas cap, and valuation to bid or pass. If no AI bids, the lot closes as `UNSOLD` and returns in Accelerated Round 2.
-- **AI Personalities:** 6 distinct profiles (`balanced`, `aggressive`, `economical`, `star_collector`, `bowling_specialist`, `batting_specialist`) calibrated so AI teams sit out covered roles and leave room for competitive human bidding.
+### Skip Player, Auto-Skip & Skip Entire Auction
+- **Skip Player (`POST /api/rooms/{code}/skip`):** Independent per-lot skip. When all active humans skip, AI immediately evaluates and bids or closes the lot as `UNSOLD`.
+- **Auto-Skip (`POST /api/rooms/{code}/auto-skip`):** Toggleable at any time during the auction; pre-populates `skipped_participant_ids_json` on each lot without exiting the room.
+- **Skip Entire Auction (`POST /api/rooms/{code}/skip-auction/initiate`, `/vote`):** Displays a prominent full-screen confirmation modal to all connected human participants. Requires **unanimous approval** (`45s` timeout; disconnected participants never count as consenting). On approval, `complete_all_squads_by_ai` fills all franchises' remaining slots legally (`acquisition_type="ai_auto"` or `"rtm"`).
 
-### Right to Match (RTM)
-- **Classic RTM (e.g., 2018):** When bidding closes, if the player's previous franchise has RTM cards, purse, and squad capacity, `rtm_pending` opens. Exercising RTM transfers final ownership (`auction_team_id`, `final_winner_auction_team_id`, `current_bidder_auction_team_id`, `rtm_claiming_team_id`) and purse deduction to the RTM-claiming team while preserving `highest_bidding_team_id` for transparency.
-- **Updated RTM (2025+):** After an initial RTM match (`rtm_counter`), the highest bidder gets one final counter-bid raise before the RTM team makes a final match/decline decision (`rtm_final_match`).
+### Demand-Based Accelerated Auction
+- Host initiates requirement collection (`POST /api/rooms/{code}/accelerated/start`), managers submit needed counts across 10 role categories (`/requirements`), and host launches a deduplicated randomized pool (`/launch`).
+- Live **Needed vs Filled** progress updates after every purchase or RTM claim, and `/end` restores the normal auction queue without losing state.
 
-### Host-Only Ending
-- Exhausting the player pool pauses the room in `lot_phase = "pool_exhausted"` instead of auto-completing.
-- Ending the auction requires the host to confirm in the **End Auction** modal (and passes `force=True` if any franchise has fewer than 15 players).
+### Right to Match (RTM) & Detailed Role Labels
+- `check_rtm_eligibility` in `rule_engine.py` checks purse, squad cap, and overseas cap **before** opening `rtm_pending`; if financially or squad ineligible, `close_current_lot` logs `"Insufficient purse to exercise RTM."` (or cap reason) and finalizes the sale immediately.
+- `get_detailed_role_labels` in `squad_analysis.py` generates multi-label position & phase tags (e.g., `Opener`, `Middle-Order Batter`, `Finisher`, `Pace/Spin All-Rounder`, `Fast/Leg/Off/LAO Spinner`, `Powerplay/Death-Overs Specialist`).
 
----
-
-## 6. Data-Import Pipeline (IPL 2018)
-
-`backend/scripts/import_2018_data.py` builds `backend/app/data/players_2018.py` from verified primary sources:
-- **Wikipedia (`List_of_2018_Indian_Premier_League_personnel_changes`):** 18 retained players, 169 sold players (with set numbers, reserve prices, roles, `[RTM]` markers, and previous teams), and 11 replacement players.
-- **Verified Unsold Pool:** 24 notable unsold players from the 2018 mega-auction with verified base prices and nationalities.
-- **Cricsheet (`ipl_male_json.zip`):** Ball-by-ball aggregation across all **60 IPL 2018 matches** producing verified batting, bowling, and fielding statistics for **129** active players (93 non-playing/unsold players remain `stats_available=False`).
-- **Official 2018 Standings (`2018_Indian_Premier_League`):** Stored separately in `ACTUAL_SEASON_2018` so real-world tournament results are never mixed with simulated projections.
+### Smarter AI Purse Utilization
+- `compute_ai_valuation` in `ai_engine.py` uses surplus-aware `avg_per_slot` pacing and urgent-role detection (`WK`, unfilled roles) so AI teams actively compete rather than hoarding unused purse.
 
 ---
 
-## 7. Evaluation Engine, Scenarios & Season Reports
+## 6. Evaluation, Playing XI Builder & Alternate Realities
 
-Implemented in `backend/app/services/evaluation_engine.py`:
-- **Sample-Size Reliability:** Player scores are damped by appearance count (`0.45 + 0.55 * min(1.0, matches / 10.0)`) so single-match cameos do not outrank consistent full-season performers.
-- **Multi-Factor Scoring:**
-  - **Performance (default 50%):** Best legal Playing XI rating scaled by XI completeness (`0.35 + 0.65 * min(1.0, len(xi) / 11.0)`).
-  - **Balance (default 30%):** 10-point role coverage (openers, middle order, finishers, wicketkeeping, powerplay/death bowling, spin, all-rounders, bowling volume, overseas cap).
-  - **Depth (default 20%):** Bench size and backup role coverage toward the 15-player target.
-  - **Auction Efficiency (20% holistic blend):** Evaluates *only* auction and RTM purchases on value-for-money and role gaps filled beyond the retained core.
-- **7 Controlled Scenario Simulations:** `average`, `best_case`, `injury_availability`, `poor_form`, `balanced_squad`, `bowling_dominant`, and `batting_dominant`, using a recorded deterministic random seed (`{room_code}:{year}:{purchases}`).
-- **Franchise Season Report:** Per-team breakdown covering **Team Overview**, **Team Composition**, **Auction Performance** (best buy, best value, biggest bargain, overpriced buy, best RTM, alternatives), and **Season Performance** (actual historical record vs. simulated squad projections).
+### 4-Tier Player Rating & Fair Evaluation (`evaluation_engine.py`)
+- Every player receives a `rating_status`:
+  - `rated` (`3+` matches, confidence `0.75–1.00`)
+  - `partially_rated` (`1–2` matches or partial stats, confidence `0.45–0.74`)
+  - `estimated` (no match stats in that season; transparent pre-auction base-price tier `37.0–46.0` at `25%` confidence — never coerced to `0`)
+  - `insufficient_data` (confidence `0.0`)
+- Team evaluation reports `data_coverage_pct`, `auction_efficiency_score` (excluding retained players), `retained_core_score`, 7 controlled scenario simulations, and a 4-part **Franchise Season Report**.
+
+### Playing XI Builder & Alternate Tournament Realities (`tournament_engine.py`)
+- **Stage Progression:** Auction Completion → **Playing XI Builder** ([LineupPage.tsx](file:///d:/Github/auction/frontend/src/pages/LineupPage.tsx)) → **XI Confirmation** → **Tournament Simulation**.
+- Supports manual 11-player selection, batting order reordering, Captain/Vice-Captain/Wicketkeeper/Primary Bowler designation, **Auto Lineup**, and season-specific validation.
+- **Dynamic Tournament & Alternate Realities:**
+  - Separates `career_ability`, `season_perf`, `consistency`, `pressure_factor`, and per-run `form_mult` (including controlled underdog breakthroughs and star slumps) across **12 match-specific scenarios**.
+  - Runs **1, 5, 10, 25, or 50** independent simulations with stored seeds (`{base_seed}:run:{i}`), computing win/playoff probabilities, avg NRR, **Most Frequent MVPs / Breakouts / Largest Form Variation**, per-run scorecards, and data-driven explanations of why each franchise won or lost.
+  - **Actual Historical Standings** (`ACTUAL_SEASON_2018`, etc.) are displayed separately and never overwritten.
 
 ---
 
-## 8. API & WebSocket Endpoints
+## 7. Multi-Season Data Expansion (2008–2026)
+
+- `backend/scripts/import_all_seasons.py` ingests match-by-match Cricsheet data (`ipl_male_json.zip`) across all **19 IPL seasons (2008–2026)** using canonical player identity resolution (`resolve_canonical_player`), adding **3,209** `SeasonPlayer` rows and **3,212** `PlayerStat` rows while preserving existing verified auction metadata (e.g., 2018 Wikipedia pool).
+- `GET /api/seasons/coverage` powers the **Season Data Availability Dashboard** in [SeasonSelectPage.tsx](file:///d:/Github/auction/frontend/src/pages/SeasonSelectPage.tsx).
+
+---
+
+## 8. API & WebSocket Reference
 
 ### REST Endpoints
 - `GET /api/health` — Service health check
-- `GET /api/seasons` & `GET /api/seasons/{year}` — Season catalog and full rules/teams/retentions/pool
-- `GET /api/rooms` & `POST /api/rooms` — List or create rooms
-- `POST /api/rooms/{code}/join` & `GET /api/rooms/{code}` — Join/reconnect and fetch room state
+- `GET /api/seasons`, `GET /api/seasons/coverage`, `GET /api/seasons/{year}` — Season catalog, data coverage dashboard, and full season details
+- `GET /api/rooms`, `POST /api/rooms`, `POST /api/rooms/{code}/join`, `GET /api/rooms/{code}` — Room management
 - `POST /api/rooms/{code}/select-team`, `/ready`, `/config` — Lobby setup
 - `POST /api/rooms/{code}/start`, `/pause`, `/resume`, `/close-lot`, `/finish-now` — Host auction controls
-- `POST /api/rooms/{code}/bid`, `/skip`, `/rtm`, `/rtm-counter` — Participant bidding & RTM actions
-- `GET /api/rooms/{code}/lots` — Full pool status board (`retained`, `sold`, `active`, `unsold`, `upcoming`)
-- `GET /api/rooms/{code}/results` & `POST /api/rooms/{code}/results/reweight` — Evaluation, scenarios & reports
+- `POST /api/rooms/{code}/bid`, `/skip`, `/auto-skip`, `/rtm`, `/rtm-counter` — Participant bidding, skip & RTM
+- `POST /api/rooms/{code}/skip-auction/initiate`, `/skip-auction/vote` — Unanimous Skip Entire Auction voting
+- `POST /api/rooms/{code}/accelerated/start`, `/requirements`, `/launch`, `/end` — Demand-Based Accelerated Auction
+- `GET /api/rooms/{code}/lots` — Full pool status board
+- `GET /api/rooms/{code}/results`, `POST /api/rooms/{code}/results/reweight` — Evaluation, scenarios & reports
+- `GET /api/rooms/{code}/lineups`, `POST /api/rooms/{code}/lineups/auto`, `/lineups/submit` — Playing XI Builder
+- `POST /api/rooms/{code}/simulate-tournament` — Dynamic Tournament & Alternate Realities (`1..50` runs)
 - `GET /api/history` — Completed rooms archive
 
 ### WebSocket
@@ -184,7 +209,7 @@ npm run dev
 
 ### Tests & Typechecking
 ```powershell
-# Backend test suite (12 tests)
+# Backend test suite (22 tests)
 cd backend
 python -m pytest -v
 
