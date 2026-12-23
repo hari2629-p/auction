@@ -7,13 +7,18 @@ __pycache__/
 .venv/
 venv/
 env/
+.coverage
+htmlcov/
 
-# Databases & local env
+# Databases, caches & local env
 *.db
 *.db-wal
 *.db-shm
 *.sqlite
 *.sqlite3
+.cache/
+backend/scripts/.cache/
+*.log
 .env
 .env.*
 

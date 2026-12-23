@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.routes_results import router as results_router
 from app.api.routes_rooms import router as rooms_router
@@ -49,3 +52,25 @@ app.include_router(ws_router)
 @app.get("/api/health")
 def health():
     return {"status": "ok", "service": "ipl-auction-simulator"}
+
+
+FRONTEND_DIST = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
+if (FRONTEND_DIST / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="frontend_assets")
+
+
+@app.get("/{full_path:path}")
+def serve_spa(full_path: str):
+    if full_path == "api" or full_path.startswith("api/") or full_path.startswith("ws/"):
+        raise HTTPException(status_code=404, detail="Not Found")
+    if not FRONTEND_DIST.is_dir():
+        raise HTTPException(status_code=404, detail="Frontend build not found. Run 'npm run build' in frontend/.")
+    dist_root = FRONTEND_DIST.resolve()
+    if full_path:
+        candidate = (dist_root / full_path).resolve()
+        if str(candidate).startswith(str(dist_root)) and candidate.is_file():
+            return FileResponse(str(candidate))
+    index_file = dist_root / "index.html"
+    if not index_file.is_file():
+        raise HTTPException(status_code=404, detail="Frontend index.html not found.")
+    return FileResponse(str(index_file))

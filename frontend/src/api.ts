@@ -10,7 +10,7 @@ import type {
   TournamentSimulationPayload,
 } from "./types";
 
-const api_base = "https://nah.sreedevss.in";
+const api_base = "";
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const fullUrl = url.startsWith("http") ? url : `${api_base}${url}`;
@@ -213,7 +213,8 @@ export const api = {
 };
 
 export function roomWsUrl(roomCode: string, sessionToken: string): string {
-  return `wss://nah.sreedevss.in/ws/rooms/${encodeURIComponent(roomCode)}?token=${encodeURIComponent(
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${window.location.host}/ws/rooms/${encodeURIComponent(roomCode)}?token=${encodeURIComponent(
     sessionToken
   )}`;
 }
