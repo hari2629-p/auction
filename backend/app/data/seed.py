@@ -82,6 +82,13 @@ def init_db() -> None:
                     conn.exec_driver_sql("ALTER TABLE auction_purchases ADD COLUMN highest_bidding_team_id INTEGER")
                 if "rtm_claiming_team_id" not in pur_cols:
                     conn.exec_driver_sql("ALTER TABLE auction_purchases ADD COLUMN rtm_claiming_team_id INTEGER")
+    elif engine.dialect.name == "postgresql":
+        # Ensure existing PostgreSQL volumes get widened column types
+        with engine.begin() as conn:
+            conn.exec_driver_sql("ALTER TABLE IF EXISTS season_players ALTER COLUMN historical_price_note TYPE TEXT")
+            conn.exec_driver_sql("ALTER TABLE IF EXISTS season_players ALTER COLUMN data_provenance TYPE VARCHAR(300)")
+            conn.exec_driver_sql("ALTER TABLE IF EXISTS player_stats ALTER COLUMN source_name TYPE VARCHAR(300)")
+            conn.exec_driver_sql("ALTER TABLE IF EXISTS retentions ALTER COLUMN notes TYPE TEXT")
 
 
 def seed_all(db: Session) -> None:

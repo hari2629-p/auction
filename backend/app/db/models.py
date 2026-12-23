@@ -38,7 +38,7 @@ class Season(Base):
     currency: Mapped[str] = mapped_column(String(10), nullable=False, default="INR")  # INR or USD
     data_status: Mapped[str] = mapped_column(String(30), nullable=False, default="metadata_only")  # pre_ipl, verified_playable, metadata_only
     data_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    source_name: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    source_name: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
     source_url: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
     champion_note: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
 
@@ -130,13 +130,13 @@ class SeasonPlayer(Base):
     previous_team_id: Mapped[Optional[int]] = mapped_column(ForeignKey("teams.id", ondelete="SET NULL"), nullable=True)
     rtm_eligible: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     historical_team_code: Mapped[Optional[str]] = mapped_column(String(12), nullable=True)
-    historical_price_note: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    historical_price_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     expected_value_hint: Mapped[Optional[float]] = mapped_column(Float, nullable=True)  # Optional AI valuation anchor (not a stat)
     powerplay_bowler: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     death_bowler: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_opener: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_finisher: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    data_provenance: Mapped[str] = mapped_column(String(120), default="verified", nullable=False)
+    data_provenance: Mapped[str] = mapped_column(String(300), default="verified", nullable=False)
 
     season: Mapped["Season"] = relationship("Season", back_populates="season_players")
     player: Mapped["Player"] = relationship("Player")
@@ -180,7 +180,7 @@ class PlayerStat(Base):
     stumpings: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     is_verified: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     stats_available: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    source_name: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    source_name: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     season_player: Mapped["SeasonPlayer"] = relationship("SeasonPlayer", back_populates="stats")
@@ -226,7 +226,7 @@ class Retention(Base):
     retention_slot: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     is_uncapped: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_draft_pick: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # e.g. RPS/GL 2016 draft
-    notes: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     season: Mapped["Season"] = relationship("Season", back_populates="retentions")
     team: Mapped["Team"] = relationship("Team")
