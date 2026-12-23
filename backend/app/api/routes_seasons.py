@@ -78,21 +78,45 @@ def seasons_coverage(db: Session = Depends(get_db)):
         unsold_cnt = sum(1 for sp in sps if "unsold" in (sp.lot_set or "").lower())
         rep_cnt = sum(1 for sp in sps if "replacement" in (sp.lot_set or "").lower())
         stats_cnt = db.query(PlayerStat).filter(PlayerStat.season_id == s.id, PlayerStat.stats_available == True).count()  # noqa: E712
+        verified_stats_cnt = db.query(PlayerStat).filter(PlayerStat.season_id == s.id, PlayerStat.stats_available == True, PlayerStat.is_verified == True).count()  # noqa: E712
+        partial_stats_cnt = max(0, stats_cnt - verified_stats_cnt)
+        missing_stats_cnt = max(0, total_pool - stats_cnt)
+        missing_prices_cnt = sum(1 for sp in sps if sp.base_price is None or sp.base_price <= 0)
         unique_pids = {sp.player_id for sp in sps}
         dup_identities = max(0, total_pool - len(unique_pids))
         completeness = round((stats_cnt / max(1, total_pool)) * 100.0, 1) if total_pool > 0 else 0.0
+
+        if s.data_status != "verified_playable" or total_pool == 0:
+            readiness_cat = "metadata_only"
+            readiness_reason = "Season metadata exists, but auction pool is insufficient."
+        elif completeness >= 90.0 and dup_identities == 0:
+            readiness_cat = "complete"
+            readiness_reason = "Verified player pool, retentions, and season statistics."
+        elif total_pool > 0 and stats_cnt > 0:
+            readiness_cat = "playable_with_limitations"
+            readiness_reason = f"{missing_stats_cnt} player(s) lack match stats (kept as NULL/estimated)."
+        else:
+            readiness_cat = "under_verification"
+            readiness_reason = "Data collection and verification in progress."
+
         out.append(
             {
                 "year": s.year,
                 "name": s.name,
                 "auction_format": s.auction_format,
                 "data_status": s.data_status,
+                "readiness_category": readiness_cat,
+                "readiness_reason": readiness_reason,
                 "pool_size": total_pool,
                 "retained_count": retained_cnt,
                 "sold_count": sold_cnt,
                 "unsold_count": unsold_cnt,
                 "replacement_count": rep_cnt,
                 "season_stats_count": stats_cnt,
+                "verified_stats_count": verified_stats_cnt,
+                "partial_stats_count": partial_stats_cnt,
+                "missing_stats_count": missing_stats_cnt,
+                "missing_prices_count": missing_prices_cnt,
                 "duplicate_identities": dup_identities,
                 "completeness_pct": completeness,
             }
@@ -240,13 +264,27 @@ def get_season_detail(year: int, db: Session = Depends(get_db)):
 
 
 @router.get("/players/{player_id}/profile")
-def get_player_global_profile(player_id: int, db: Session = Depends(get_db)):
-    """Return canonical player profile with aliases and source-attributed global cricket statistics."""
+def get_player_global_profile(player_id: int, season_year: int | None = None, db: Session = Depends(get_db)):
+    """Return canonical player profile with aliases, prior-season career rating, and global stats."""
     from app.db.models import Player, PlayerGlobalStat
+    from app.services.evaluation_engine import (
+        compute_career_rating_up_to_season,
+        score_player_performance,
+    )
 
     pl = db.query(Player).filter(Player.id == player_id).first()
     if not pl:
         raise HTTPException(status_code=404, detail=f"Player {player_id} not found.")
+
+    eval_year = season_year or 2026
+    career_prior = compute_career_rating_up_to_season(db, pl.id, eval_year)
+    season_eval = None
+    if season_year:
+        s_row = db.query(Season).filter(Season.year == season_year).first()
+        if s_row:
+            sp_row = db.query(SeasonPlayer).filter(SeasonPlayer.season_id == s_row.id, SeasonPlayer.player_id == pl.id).first()
+            if sp_row:
+                season_eval = score_player_performance(sp_row, sp_row.stats)
 
     rows = db.query(PlayerGlobalStat).filter(PlayerGlobalStat.player_id == pl.id).all()
     grouped: dict[str, list[dict]] = {
@@ -309,6 +347,11 @@ def get_player_global_profile(player_id: int, db: Session = Depends(get_db)):
             "source_ids": pl.source_ids_json or {},
             "photo_url": pl.photo_url,
             "aliases": [a.alias_name for a in pl.aliases],
+        },
+        "ratings": {
+            "evaluation_season_year": eval_year,
+            "career_up_to_season": career_prior,
+            "selected_season": season_eval,
         },
         "stats_by_format": grouped,
     }

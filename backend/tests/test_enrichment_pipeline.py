@@ -102,3 +102,46 @@ def test_steve_smith_enrichment_idempotency_and_quality_api(db_and_client):
     assert r_res.status_code == 200
     db_session.refresh(flagged)
     assert flagged.verification_status == "verified"
+
+
+def test_leakage_free_career_rating_readiness_and_hidden_gems(db_and_client):
+    db_session, client = db_and_client
+
+    # Season readiness categories
+    cov = client.get("/api/seasons/coverage").json()
+    assert len(cov) >= 18
+    for row in cov:
+        assert row["readiness_category"] in (
+            "complete",
+            "playable_with_limitations",
+            "metadata_only",
+            "under_verification",
+        )
+        assert "verified_stats_count" in row and "missing_stats_count" in row
+
+    # Leakage-free career rating: Virat Kohli in 2008 (prior to 2008 -> 0 prior seasons),
+    # vs in 2018 (prior to 2018 -> uses only < 2018 seasons, never 2025!)
+    kohli = db_session.query(Player).filter(Player.slug == "virat-kohli").first()
+    p2008 = client.get(f"/api/seasons/players/{kohli.id}/profile?season_year=2008").json()
+    assert p2008["ratings"]["career_up_to_season"]["prior_seasons_count"] == 0
+    assert p2008["ratings"]["career_up_to_season"]["career_rating"] is None
+
+    p2018 = client.get(f"/api/seasons/players/{kohli.id}/profile?season_year=2018").json()
+    assert p2018["ratings"]["career_up_to_season"]["prior_seasons_count"] >= 1
+    assert p2018["ratings"]["career_up_to_season"]["career_rating"] is not None
+
+    # Hidden Gem Detector
+    cr = client.post("/api/rooms", json={"season_year": 2018, "host_name": "Host"}).json()
+    code = cr["room"]["room_code"]
+    tok = cr["session_token"]
+    rcb = next(t for t in cr["room"]["teams"] if t["code"] == "RCB")
+    client.post(f"/api/rooms/{code}/select-team", json={"session_token": tok, "auction_team_id": rcb["id"]})
+    client.post(f"/api/rooms/{code}/start", json={"session_token": tok})
+
+    gems_res = client.get(f"/api/rooms/{code}/hidden-gems?token={tok}")
+    assert gems_res.status_code == 200
+    gems = gems_res.json()["gems"]
+    assert len(gems) >= 1
+    for g in gems:
+        assert g["confidence_pct"] >= 45.0
+        assert g["value_difference"] > 0

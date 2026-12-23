@@ -77,14 +77,47 @@ export const PlayerProfileModal: React.FC<Props> = ({ playerId, onClose }) => {
                   </span>
                 </div>
                 <div className="mt-1 flex flex-wrap gap-3 text-xs text-slate-400">
+                  {data.player.date_of_birth && <span>DOB: {data.player.date_of_birth}</span>}
                   {data.player.batting_style && <span>Bat: {data.player.batting_style}</span>}
                   {data.player.bowling_style && <span>Bowl: {data.player.bowling_style}</span>}
+                  {data.player.enrichment_status && (
+                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300 uppercase">
+                      {data.player.enrichment_status.replace(/_/g, " ")}
+                    </span>
+                  )}
                   {data.player.aliases.length > 0 && (
                     <span>Also known as: {data.player.aliases.join(", ")}</span>
                   )}
                 </div>
               </div>
             </div>
+
+            {data.ratings?.career_up_to_season && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
+                  <div className="text-[10px] uppercase text-slate-400">Career Rating (Prior)</div>
+                  <div className="mt-0.5 font-bold text-amber-300">
+                    {data.ratings.career_up_to_season.career_rating ?? "Unavailable"}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
+                  <div className="text-[10px] uppercase text-slate-400">Prior IPL Matches</div>
+                  <div className="mt-0.5 font-bold text-white">{data.ratings.career_up_to_season.prior_matches}</div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
+                  <div className="text-[10px] uppercase text-slate-400">Rating Confidence</div>
+                  <div className="mt-0.5 font-bold text-emerald-300">
+                    {data.ratings.career_up_to_season.confidence_pct}%
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
+                  <div className="text-[10px] uppercase text-slate-400">Data Status</div>
+                  <div className="mt-0.5 font-semibold text-sky-300 uppercase">
+                    {data.ratings.career_up_to_season.status}
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="flex flex-wrap gap-1.5">
               {FORMAT_TABS.map((t) => {

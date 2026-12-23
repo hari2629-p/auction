@@ -218,7 +218,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  getPlayerProfile: (playerId: number) =>
+  getPlayerProfile: (playerId: number, seasonYear?: number) =>
     req<{
       player: {
         id: number;
@@ -230,8 +230,28 @@ export const api = {
         sub_role: string | null;
         batting_style: string | null;
         bowling_style: string | null;
+        date_of_birth?: string | null;
+        enrichment_status?: string;
+        source_ids?: Record<string, string>;
         photo_url: string | null;
         aliases: string[];
+      };
+      ratings?: {
+        evaluation_season_year: number;
+        career_up_to_season?: {
+          career_rating: number | null;
+          prior_seasons_count: number;
+          prior_matches: number;
+          confidence_pct: number;
+          status: string;
+          note: string;
+        };
+        selected_season?: {
+          season_rating?: number | null;
+          rating_status?: string;
+          confidence_pct?: number;
+          explanation?: string;
+        } | null;
       };
       stats_by_format: Record<
         string,
@@ -263,7 +283,25 @@ export const api = {
           discrepancy_note: string | null;
         }>
       >;
-    }>(`/api/seasons/players/${playerId}/profile`),
+    }>(`/api/seasons/players/${playerId}/profile${seasonYear ? `?season_year=${seasonYear}` : ""}`),
+  getHiddenGems: (code: string, token = "") =>
+    req<{
+      gems: Array<{
+        season_player_id: number;
+        player_id: number;
+        full_name: string;
+        primary_role: string;
+        is_overseas: boolean;
+        estimated_value: number;
+        auction_price: number;
+        value_difference: number;
+        rating: number;
+        confidence_pct: number;
+        fills_gaps: string[];
+        gem_score: number;
+        reason: string;
+      }>;
+    }>(`/api/rooms/${encodeURIComponent(code)}/hidden-gems?token=${encodeURIComponent(token)}`),
   startAccelerated: (code: string, session_token: string) =>
     req<RoomState>(`/api/rooms/${encodeURIComponent(code)}/accelerated/start`, {
       method: "POST",

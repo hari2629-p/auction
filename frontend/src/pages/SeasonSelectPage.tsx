@@ -195,13 +195,14 @@ export const SeasonSelectPage: React.FC<SeasonSelectPageProps> = ({ onCreateRoom
                   <th className="py-2 pr-2 text-right">Unsold</th>
                   <th className="py-2 pr-2 text-right">Repl.</th>
                   <th className="py-2 pr-2 text-right">With Stats</th>
+                  <th className="py-2 pr-2 text-right">Missing</th>
                   <th className="py-2 pr-2 text-right">Coverage</th>
-                  <th className="py-2 text-right">Status</th>
+                  <th className="py-2 text-right">Readiness</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
                 {coverage.map((c) => (
-                  <tr key={c.year} onClick={() => setSelectedYear(c.year)} className="cursor-pointer hover:bg-slate-900/50">
+                  <tr key={c.year} onClick={() => setSelectedYear(c.year)} className="cursor-pointer hover:bg-slate-900/50" title={c.readiness_reason || ""}>
                     <td className="py-1.5 pr-3 font-bold text-white">{c.year}</td>
                     <td className="py-1.5 pr-2 text-right text-slate-200">{c.pool_size}</td>
                     <td className="py-1.5 pr-2 text-right text-slate-300">{c.retained_count}</td>
@@ -209,10 +210,19 @@ export const SeasonSelectPage: React.FC<SeasonSelectPageProps> = ({ onCreateRoom
                     <td className="py-1.5 pr-2 text-right text-slate-400">{c.unsold_count}</td>
                     <td className="py-1.5 pr-2 text-right text-slate-400">{c.replacement_count}</td>
                     <td className="py-1.5 pr-2 text-right text-emerald-300">{c.season_stats_count}</td>
+                    <td className="py-1.5 pr-2 text-right text-rose-300">{c.missing_stats_count ?? 0}</td>
                     <td className="py-1.5 pr-2 text-right font-mono text-amber-300">{c.completeness_pct}%</td>
                     <td className="py-1.5 text-right">
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${c.data_status === "verified_playable" ? "bg-emerald-500/20 text-emerald-300" : "bg-slate-800 text-slate-400"}`}>
-                        {c.data_status}
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                          c.readiness_category === "complete"
+                            ? "bg-emerald-500/20 text-emerald-300"
+                            : c.readiness_category === "playable_with_limitations"
+                            ? "bg-amber-500/20 text-amber-300"
+                            : "bg-slate-800 text-slate-400"
+                        }`}
+                      >
+                        {(c.readiness_category || c.data_status).replace(/_/g, " ")}
                       </span>
                     </td>
                   </tr>

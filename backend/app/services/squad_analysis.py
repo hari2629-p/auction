@@ -460,6 +460,91 @@ def compute_demand_analytics(db: Session, room: AuctionRoom) -> dict:
     }
 
 
+def detect_hidden_gems(
+    db: Session,
+    room: AuctionRoom,
+    team: Optional[AuctionTeam] = None,
+    limit: int = 8,
+) -> list[dict]:
+    """Identify undervalued, high-confidence players in the remaining pool who fit squad needs."""
+    from app.services.evaluation_engine import (
+        compute_career_rating_up_to_season,
+        score_player_performance,
+    )
+
+    acquired_ids = {
+        p.season_player_id
+        for p in db.query(AuctionPurchase).filter(AuctionPurchase.room_id == room.id).all()
+    }
+    remaining = (
+        db.query(SeasonPlayer)
+        .filter(
+            SeasonPlayer.season_id == room.season_id,
+            SeasonPlayer.is_auction_eligible == True,  # noqa: E712
+        )
+        .all()
+    )
+    pool = [sp for sp in remaining if sp.id not in acquired_ids]
+
+    team_analysis = analyze_team_squad_and_budget(db, room, team) if team else None
+    unfilled_keys = [r["key"] for r in (team_analysis["unfilled_roles"] if team_analysis else [])]
+
+    gems: list[dict] = []
+    for sp in pool:
+        if team_analysis and sp.player.is_overseas and team_analysis["remaining_overseas_slots"] <= 0:
+            continue
+        prior = compute_career_rating_up_to_season(db, sp.player_id, room.season.year)
+        perf = score_player_performance(sp, sp.stats)
+        # Only recommend players when sufficient verified information is available (zero future leakage)
+        if prior["career_rating"] is not None and prior["confidence_pct"] >= 45.0:
+            rating = float(prior["career_rating"])
+            conf_pct = float(prior["confidence_pct"])
+            basis = f"Prior IPL career ({prior['prior_seasons_count']} seasons)"
+        elif perf["rated"] and perf.get("confidence", 0.0) >= 0.55 and perf.get("score") is not None:
+            rating = float(perf["score"])
+            conf_pct = round(float(perf["confidence"]) * 100.0, 1)
+            basis = "Verified season metrics"
+        else:
+            continue
+
+        if rating < 52.0:
+            continue
+
+        est_val = round(float(sp.expected_value_hint or (sp.base_price * (rating / 25.0))), 2)
+        val_diff = round(est_val - sp.base_price, 2)
+        if val_diff <= 0:
+            continue
+
+        matched_gaps = [rk for rk in unfilled_keys if player_matches_role(sp, rk)]
+        gap_bonus = len(matched_gaps) * 12.0
+        gem_score = (rating * 0.65) + min(40.0, (val_diff / max(1.0, sp.base_price)) * 12.0) + gap_bonus
+
+        reason_parts = [f"Rating {rating:.1f} ({basis}) vs base {format_money(sp.base_price, room.season.rules.currency)}"]
+        if matched_gaps:
+            reason_parts.append(f"Fills {', '.join(matched_gaps[:2])} gap")
+
+        gems.append(
+            {
+                "season_player_id": sp.id,
+                "player_id": sp.player_id,
+                "full_name": sp.player.full_name,
+                "primary_role": sp.player.primary_role,
+                "is_overseas": sp.player.is_overseas,
+                "estimated_value": est_val,
+                "auction_price": round(sp.base_price, 2),
+                "value_difference": val_diff,
+                "rating": round(rating, 1),
+                "confidence_pct": conf_pct,
+                "fills_gaps": matched_gaps,
+                "gem_score": round(gem_score, 1),
+                "reason": " · ".join(reason_parts),
+            }
+        )
+
+    gems.sort(key=lambda g: g["gem_score"], reverse=True)
+    return gems[:limit]
+
+
 def evaluate_bid_risk(db: Session, room: AuctionRoom, team: AuctionTeam, proposed_bid: float) -> dict:
     """Distinguish legal bids from strategically risky bids that eat into completion reserve."""
     rule: AuctionRule = room.season.rules

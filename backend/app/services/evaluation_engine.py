@@ -27,6 +27,7 @@ from app.db.models import (
     AuctionRule,
     AuctionTeam,
     PlayerStat,
+    Season,
     SeasonPlayer,
 )
 
@@ -64,6 +65,8 @@ def score_player_performance(sp: SeasonPlayer, stat: Optional[PlayerStat]) -> di
 
     # Batting normalization (runs, average, strike rate, boundaries, consistency)
     if stat.runs is not None and (stat.runs > 0 or (stat.batting_innings or 0) > 0 or role in ("BAT", "WK")):
+        boundary_runs = ((stat.fours or 0) * 4) + ((stat.sixes or 0) * 6)
+        boundary_pct = round((boundary_runs / max(1, stat.runs)) * 100.0, 1) if stat.runs > 0 and (stat.fours is not None or stat.sixes is not None) else None
         boundary_bonus = min(10.0, ((stat.fours or 0) * 0.15) + ((stat.sixes or 0) * 0.35))
         milestone_bonus = min(12.0, (stat.hundreds or 0) * 6.0 + (stat.fifties or 0) * 2.5)
         runs_norm = _clamp((stat.runs / 520.0) * 80.0 + milestone_bonus + boundary_bonus * 0.5)
@@ -72,10 +75,13 @@ def score_player_performance(sp: SeasonPlayer, stat: Optional[PlayerStat]) -> di
             bat_components.append(_clamp((stat.batting_average / 42.0) * 90.0))
         if stat.strike_rate is not None:
             bat_components.append(_clamp(((stat.strike_rate - 95.0) / 65.0) * 100.0))
+    else:
+        boundary_pct = None
 
     # Bowling normalization (wickets, economy, bowling average, bowling strike rate, dots)
     if stat.wickets is not None and (stat.wickets > 0 or (stat.overs or 0) > 0 or role == "BOWL"):
         dot_bonus = min(6.0, (stat.dot_balls or 0) * 0.05)
+        dot_ball_pct = round(((stat.dot_balls or 0) / max(1.0, (stat.overs or 0) * 6.0)) * 100.0, 1) if stat.dot_balls is not None and (stat.overs or 0) > 0 else None
         wkt_norm = _clamp((stat.wickets / 18.0) * 88.0 + dot_bonus)
         bowl_components.append(wkt_norm)
         if stat.economy is not None:
@@ -84,6 +90,8 @@ def score_player_performance(sp: SeasonPlayer, stat: Optional[PlayerStat]) -> di
             bowl_components.append(_clamp(((34.0 - stat.bowling_average) / 18.0) * 100.0))
         if stat.bowling_strike_rate is not None:
             bowl_components.append(_clamp(((26.0 - stat.bowling_strike_rate) / 14.0) * 100.0))
+    else:
+        dot_ball_pct = None
 
     bat_score = sum(bat_components) / len(bat_components) if bat_components else None
     bowl_score = sum(bowl_components) / len(bowl_components) if bowl_components else None
@@ -125,16 +133,92 @@ def score_player_performance(sp: SeasonPlayer, stat: Optional[PlayerStat]) -> di
     # Apply sample-size reliability so 1-match cameos don't outrank full-season performers
     reliable_final = final * reliability
     rating_status = "rated" if matches >= 3 else "partially_rated"
+    score_val = round(_clamp(reliable_final), 2)
+    conf_pct = round(reliability * 100.0, 1)
+
+    reasons: list[str] = [f"{role} role evaluation across {matches} match(es) ({conf_pct}% confidence)"]
+    if stat.runs is not None and stat.runs > 0:
+        reasons.append(f"{stat.runs} runs @ SR {stat.strike_rate or 'N/A'}")
+    if stat.wickets is not None and stat.wickets > 0:
+        reasons.append(f"{stat.wickets} wkts @ Econ {stat.economy or 'N/A'}")
+    if role == "WK" and (stat.catches or stat.stumpings):
+        reasons.append(f"{(stat.catches or 0) + (stat.stumpings or 0)} WK dismissals")
 
     return {
-        "score": round(_clamp(reliable_final), 2),
+        "score": score_val,
+        "season_rating": score_val,
+        "role_rating": score_val,
         "rated": True,
         "rating_status": rating_status,
         "confidence": round(reliability, 2),
+        "confidence_pct": conf_pct,
         "bat_score": round(_clamp(bat_score * reliability), 2) if bat_score is not None else None,
         "bowl_score": round(_clamp(bowl_score * reliability), 2) if bowl_score is not None else None,
+        "boundary_pct": boundary_pct,
+        "dot_ball_pct": dot_ball_pct,
         "reliability": round(reliability, 2),
         "note": f"{'Rated' if rating_status == 'rated' else 'Partially rated'} from verified season stats ({matches} matches, {round(reliability * 100)}% confidence).",
+        "explanation": "; ".join(reasons),
+    }
+
+
+def compute_career_rating_up_to_season(
+    db: Session,
+    player_id: int,
+    before_season_year: int,
+) -> dict:
+    """Compute IPL career rating strictly from seasons BEFORE `before_season_year` (zero future-data leakage)."""
+    prior_rows = (
+        db.query(PlayerStat, SeasonPlayer, Season)
+        .join(SeasonPlayer, PlayerStat.season_player_id == SeasonPlayer.id)
+        .join(Season, PlayerStat.season_id == Season.id)
+        .filter(
+            PlayerStat.player_id == player_id,
+            PlayerStat.stats_available == True,  # noqa: E712
+            Season.year < before_season_year,
+        )
+        .order_by(Season.year.asc())
+        .all()
+    )
+    if not prior_rows:
+        return {
+            "career_rating": None,
+            "prior_seasons_count": 0,
+            "prior_matches": 0,
+            "confidence_pct": 0.0,
+            "status": "unavailable",
+            "note": f"No verified IPL stats recorded prior to {before_season_year}.",
+        }
+
+    weighted_scores: list[tuple[float, int]] = []
+    total_matches = 0
+    for st, sp, s in prior_rows:
+        res = score_player_performance(sp, st)
+        if res.get("score") is not None:
+            m = max(1, st.matches or 1)
+            weighted_scores.append((float(res["score"]), m))
+            total_matches += m
+
+    if not weighted_scores:
+        return {
+            "career_rating": None,
+            "prior_seasons_count": len(prior_rows),
+            "prior_matches": total_matches,
+            "confidence_pct": 0.0,
+            "status": "insufficient_data",
+            "note": f"Prior seasons found before {before_season_year}, but insufficient stat fields.",
+        }
+
+    tot_w = sum(w for _, w in weighted_scores) or 1
+    avg_score = sum(sc * w for sc, w in weighted_scores) / tot_w
+    conf = round(min(100.0, 40.0 + min(60.0, total_matches * 1.5)), 1)
+    return {
+        "career_rating": round(avg_score, 2),
+        "prior_seasons_count": len(prior_rows),
+        "prior_matches": total_matches,
+        "confidence_pct": conf,
+        "status": "verified",
+        "note": f"Computed strictly from {len(prior_rows)} IPL season(s) prior to {before_season_year} ({total_matches} matches).",
     }
 
 

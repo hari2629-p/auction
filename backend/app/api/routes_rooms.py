@@ -607,6 +607,23 @@ def api_get_demand_analytics(code: str, db: Session = Depends(get_db)):
     return compute_demand_analytics(db, room)
 
 
+@router.get("/{code}/hidden-gems")
+def api_get_hidden_gems(code: str, token: str = "", db: Session = Depends(get_db)):
+    from app.services.squad_analysis import detect_hidden_gems
+
+    room = _get_room_or_404(db, code)
+    team = None
+    if token:
+        part = (
+            db.query(AuctionParticipant)
+            .filter(AuctionParticipant.room_id == room.id, AuctionParticipant.session_token == token)
+            .first()
+        )
+        if part:
+            team = db.query(AuctionTeam).filter(AuctionTeam.room_id == room.id, AuctionTeam.participant_id == part.id).first()
+    return {"gems": detect_hidden_gems(db, room, team=team, limit=8)}
+
+
 @router.post("/{code}/role")
 async def api_assign_role(code: str, body: AssignRoleRequest, db: Session = Depends(get_db)):
     from app.services.multiplayer import set_participant_role

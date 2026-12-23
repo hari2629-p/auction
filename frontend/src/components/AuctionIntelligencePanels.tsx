@@ -35,9 +35,12 @@ export const AuctionIntelligencePanels: React.FC<Props> = ({
   room,
   sessionToken,
   participantId,
+  onOpenPlayerProfile,
   onRefreshState,
 }) => {
-  const [activeTab, setActiveTab] = useState<"demand" | "predictions">("demand");
+  const [activeTab, setActiveTab] = useState<"demand" | "predictions" | "gems">("demand");
+  const [gems, setGems] = useState<Array<any>>([]);
+  const [gemsLoading, setGemsLoading] = useState(false);
   const [predLotId, setPredLotId] = useState<string>("");
   const [predPrice, setPredPrice] = useState<string>("");
   const [predTeamId, setPredTeamId] = useState<string>("");
@@ -87,12 +90,23 @@ export const AuctionIntelligencePanels: React.FC<Props> = ({
           {[
             { id: "demand", label: "Demand Analytics (%)", icon: BarChart3 },
             { id: "predictions", label: `Predictions & Board (${predictions?.predictions.length || 0})`, icon: Target },
+            { id: "gems", label: "Hidden Gems", icon: Sparkles },
           ].map((t) => {
             const Icon = t.icon;
             return (
               <button
                 key={t.id}
-                onClick={() => setActiveTab(t.id as typeof activeTab)}
+                onClick={() => {
+                  setActiveTab(t.id as typeof activeTab);
+                  if (t.id === "gems") {
+                    setGemsLoading(true);
+                    api
+                      .getHiddenGems(room.room_code, sessionToken)
+                      .then((res) => setGems(res.gems || []))
+                      .catch(() => {})
+                      .finally(() => setGemsLoading(false));
+                  }
+                }}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                   activeTab === t.id
                     ? "bg-amber-500 text-slate-950"
@@ -408,6 +422,40 @@ export const AuctionIntelligencePanels: React.FC<Props> = ({
               )}
             </div>
           </div>
+        </div>
+      )}
+      {/* 3. HIDDEN GEMS */}
+      {activeTab === "gems" && (
+        <div className="space-y-3">
+          {gemsLoading ? (
+            <div className="py-6 text-center text-xs text-slate-400">Scanning remaining pool for undervalued high-confidence players…</div>
+          ) : gems.length === 0 ? (
+            <div className="py-6 text-center text-xs text-slate-400">No high-confidence undervalued gems detected in the remaining pool.</div>
+          ) : (
+            <div className="grid gap-3 md:grid-cols-2">
+              {gems.map((g) => (
+                <div key={g.season_player_id} className="rounded-xl border border-emerald-500/25 bg-slate-950/75 p-3.5 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      onClick={() => onOpenPlayerProfile?.(g.player_id)}
+                      className="font-bold text-white hover:text-amber-300 text-left"
+                    >
+                      {g.full_name} ({g.primary_role}{g.is_overseas ? " · OS" : ""})
+                    </button>
+                    <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                      {g.confidence_pct}% conf
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-300">{g.reason}</div>
+                  <div className="flex flex-wrap gap-3 text-[11px] text-slate-400 pt-1">
+                    <span>Base: <strong className="text-white">{formatMoney(g.auction_price, room.rules.currency)}</strong></span>
+                    <span>Est. Value: <strong className="text-sky-300">{formatMoney(g.estimated_value, room.rules.currency)}</strong></span>
+                    <span>Upside: <strong className="text-emerald-300">+{formatMoney(g.value_difference, room.rules.currency)}</strong></span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>
