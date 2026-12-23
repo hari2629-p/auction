@@ -62,11 +62,14 @@ def seasons_coverage(db: Session = Depends(get_db)):
         unsold_cnt = sum(1 for sp in sps if "unsold" in (sp.lot_set or "").lower())
         rep_cnt = sum(1 for sp in sps if "replacement" in (sp.lot_set or "").lower())
         stats_cnt = db.query(PlayerStat).filter(PlayerStat.season_id == s.id, PlayerStat.stats_available == True).count()  # noqa: E712
+        unique_pids = {sp.player_id for sp in sps}
+        dup_identities = max(0, total_pool - len(unique_pids))
         completeness = round((stats_cnt / max(1, total_pool)) * 100.0, 1) if total_pool > 0 else 0.0
         out.append(
             {
                 "year": s.year,
                 "name": s.name,
+                "auction_format": s.auction_format,
                 "data_status": s.data_status,
                 "pool_size": total_pool,
                 "retained_count": retained_cnt,
@@ -74,6 +77,7 @@ def seasons_coverage(db: Session = Depends(get_db)):
                 "unsold_count": unsold_cnt,
                 "replacement_count": rep_cnt,
                 "season_stats_count": stats_cnt,
+                "duplicate_identities": dup_identities,
                 "completeness_pct": completeness,
             }
         )

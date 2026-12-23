@@ -14,11 +14,34 @@ class CreateRoomRequest(BaseModel):
     enable_retentions: bool = True
     enable_rtm: bool = True
     purse_mode: str = Field(default="historical")
+    host_role: str = Field(default="franchise_owner")
 
 
 class JoinRoomRequest(BaseModel):
     display_name: str = Field(min_length=1, max_length=60)
     session_token: Optional[str] = None
+    role: str = Field(default="franchise_owner")
+
+
+class AssignRoleRequest(BaseModel):
+    session_token: str
+    target_participant_id: int
+    role: str
+
+
+class PreAuctionModeRequest(BaseModel):
+    session_token: str
+    mode: str
+
+
+class CustomRetentionsRequest(BaseModel):
+    session_token: str
+    season_player_ids: list[int]
+
+
+class RtmShortlistRequest(BaseModel):
+    session_token: str
+    shortlist: list[dict]
 
 
 class SelectTeamRequest(BaseModel):

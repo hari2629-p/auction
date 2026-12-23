@@ -371,6 +371,10 @@ def _initialize_tournament_player_states(
                 "full_name": p["full_name"],
                 "team_code": t["code"],
                 "role": p["role"],
+                "is_capped": bool(p.get("is_capped", True)),
+                "is_finisher": bool(p.get("is_finisher", False)),
+                "is_captain": (t.get("lineup") or {}).get("captain_id") == sid,
+                "rating_status": p.get("rating_status", "estimated"),
                 "price": p["price"],
                 "acquisition_type": p["acquisition_type"],
                 "form_mult": form_mult,
@@ -382,7 +386,12 @@ def _initialize_tournament_player_states(
                 "pressure_factor": rng.uniform(0.92, 1.10),
                 "matches": 0,
                 "runs": 0,
+                "balls_faced": 0,
                 "wickets": 0,
+                "overs_bowled": 0.0,
+                "runs_conceded": 0,
+                "catches": 0,
+                "stumpings": 0,
                 "mvp_points": 0.0,
                 "match_pts_history": [],
             }
@@ -577,7 +586,14 @@ def _simulate_single_match(
             st = player_states[p["season_player_id"]]
             st["matches"] += 1
             pruns = int(round((team_runs * 0.85) * (wb / tot_wb)))
+            pballs = max(6, int(round(pruns / rng.uniform(1.18, 1.68)))) if pruns > 0 else rng.randint(2, 6)
             st["runs"] += pruns
+            st["balls_faced"] += pballs
+            if p["role"] == "WK":
+                st["catches"] += 1 if rng.random() < 0.45 else 0
+                st["stumpings"] += 1 if rng.random() < 0.12 else 0
+            elif rng.random() < 0.35:
+                st["catches"] += 1
             pts = pruns * 0.8 + (10.0 if is_win else 0.0)
             st["mvp_points"] += pts
             match_pts[p["season_player_id"]] += pts
@@ -597,7 +613,12 @@ def _simulate_single_match(
                 st["matches"] += 1
             pw = min(rem_w, rng.randint(1, 3)) if (rem_w > 0 and idx < 3) else 0
             rem_w -= pw
+            povers = 4.0 if idx < 4 else 2.0
+            pconc = int(round(povers * rng.uniform(6.2, 10.2) - pw * 1.5))
+            pconc = max(10, pconc)
             st["wickets"] += pw
+            st["overs_bowled"] += povers
+            st["runs_conceded"] += pconc
             pts = pw * 18.0 + (8.0 if is_win else 0.0)
             st["mvp_points"] += pts
             match_pts[p["season_player_id"]] += pts
@@ -665,6 +686,7 @@ def _run_full_tournament_once(
     capture_scorecards: bool = True,
     scenario_mode: str = "dynamic",
     max_os_in_xi: int = 4,
+    total_purse: float = 8000.0,
 ) -> dict:
     """Run one complete IPL league + playoff tournament with dynamic player form, injuries, & scenarios."""
     rng = random.Random(seed_str)
@@ -775,33 +797,169 @@ def _run_full_tournament_once(
         champion_code = standings[0]["code"] if standings else None
         runner_up_code = standings[1]["code"] if len(standings) > 1 else None
 
+    # Dynamic, season- & run-specific award calculation (zero static fallbacks)
     all_p = list(player_states.values())
-    mvp = max(all_p, key=lambda x: x["mvp_points"], default=None)
-    best_bat = max(all_p, key=lambda x: x["runs"], default=None)
-    best_bowl = max(all_p, key=lambda x: x["wickets"], default=None)
-    breakout_cands = [x for x in all_p if x["is_breakout"]] or all_p
-    breakout_p = max(breakout_cands, key=lambda x: x["mvp_points"], default=None)
-    best_buy_cands = [x for x in all_p if x["acquisition_type"] in ("auction", "rtm") and x["price"] > 0]
-    best_buy = max(best_buy_cands, key=lambda x: x["mvp_points"] / max(1.0, x["price"] / 100.0), default=mvp)
-    slump_cands = [x for x in all_p if x["is_slump"]] or [x for x in all_p if x["price"] >= 300.0]
-    underperformer = min(slump_cands, key=lambda x: x["mvp_points"], default=None)
-    consistent_cands = [x for x in all_p if x["matches"] >= 5]
-    most_consistent_player = max(
-        consistent_cands,
-        key=lambda x: (x["mvp_points"] / max(1, x["matches"])) - (
-            (max(x["match_pts_history"]) - min(x["match_pts_history"])) * 0.12 if x["match_pts_history"] else 0.0
-        ),
-        default=mvp,
-    )
-    if breakout_p and len(headlines) < 12:
-        headlines.append(f"Unexpected hero: {breakout_p['full_name']} ({breakout_p['team_code']}) surges to {round(breakout_p['mvp_points'], 1)} MVP pts.")
-    if underperformer and len(headlines) < 12:
-        headlines.append(f"Form slump: {underperformer['full_name']} ({underperformer['team_code']}) struggled for impact.")
-    most_impactful_injury = max(
-        [e for e in scenario_events if e["kind"] == "injury"],
-        key=lambda e: e["duration"],
-        default=None,
-    )
+    qual = [x for x in all_p if x["matches"] >= 3] or [x for x in all_p if x["matches"] >= 1]
+    if not qual:
+        awards = {
+            "status": "insufficient_data",
+            "message": "Insufficient data",
+        }
+    else:
+        def bat_index(x: dict) -> tuple[float, int]:
+            sr = (x["runs"] / max(1, x["balls_faced"])) * 100.0 if x["balls_faced"] > 0 else 0.0
+            avg = x["runs"] / max(1, x["matches"])
+            score = x["runs"] * 0.72 + sr * 0.35 + avg * 2.2 + x["mvp_points"] * 0.15
+            return (round(score, 2), x["runs"])
+
+        def bowl_index(x: dict) -> tuple[float, int]:
+            econ = (x["runs_conceded"] / max(1.0, x["overs_bowled"])) if x["overs_bowled"] > 0 else 9.5
+            econ_bonus = max(0.0, (9.5 - econ) * 14.0)
+            score = x["wickets"] * 12.0 + econ_bonus + x["mvp_points"] * 0.12
+            return (round(score, 2), x["wickets"])
+
+        mvp = max(qual, key=lambda x: (x["mvp_points"], x["runs"] + x["wickets"] * 20))
+        bat_pool = [x for x in qual if x["runs"] > 0] or qual
+        best_bat = max(bat_pool, key=bat_index)
+        bowl_pool = [x for x in qual if x["overs_bowled"] > 0] or qual
+        best_bowl = max(bowl_pool, key=bowl_index)
+
+        ar_pool = [x for x in qual if x["runs"] >= 40 and x["wickets"] >= 3] or [x for x in qual if x["runs"] > 0 and x["wickets"] > 0]
+        best_ar = max(ar_pool, key=lambda x: x["runs"] * 0.55 + x["wickets"] * 18.0 + x["mvp_points"] * 0.2) if ar_pool else None
+
+        wk_pool = [x for x in qual if x["role"] == "WK"]
+        best_wk = max(wk_pool, key=lambda x: x["runs"] * 0.7 + (x["catches"] + x["stumpings"]) * 12.0) if wk_pool else None
+
+        fin_pool = [x for x in qual if x["is_finisher"] or (x["balls_faced"] > 0 and (x["runs"] / x["balls_faced"]) * 100.0 >= 140.0)]
+        best_finisher = max(fin_pool, key=bat_index) if fin_pool else None
+
+        emg_pool = [x for x in qual if not x["is_capped"]]
+        emerging = max(emg_pool, key=lambda x: x["mvp_points"]) if emg_pool else None
+
+        cap_pool = [x for x in qual if x["is_captain"]]
+        stand_map = {r["code"]: r for r in standings}
+        best_captain = max(
+            cap_pool,
+            key=lambda x: (stand_map.get(x["team_code"], {}).get("won", 0) * 18.0) + x["mvp_points"] * 0.4,
+        ) if cap_pool else None
+
+        breakout_cands = [x for x in qual if x["is_breakout"]] or qual
+        breakout_p = max(breakout_cands, key=lambda x: x["mvp_points"])
+
+        # Performance-to-Price Value Index (strictly auction/RTM purchases, never retained players)
+        norm_ref_price = max(100.0, total_purse * 0.12)
+        role_avgs: dict[str, float] = {}
+        for rkey in ("BAT", "BOWL", "AR", "WK"):
+            rvals = [x["mvp_points"] / max(1, x["matches"]) for x in qual if x["role"] == rkey]
+            role_avgs[rkey] = (sum(rvals) / len(rvals)) if rvals else 20.0
+
+        purchased_qual = [x for x in qual if x["acquisition_type"] in ("auction", "rtm", "ai_auto") and x["price"] > 0]
+        value_entries: list[dict] = []
+        for x in purchased_qual:
+            per_match_perf = x["mvp_points"] / max(1, x["matches"])
+            bench = max(8.0, role_avgs.get(x["role"], 20.0))
+            norm_perf = min(100.0, (per_match_perf / bench) * 55.0 + min(30.0, x["mvp_points"] * 0.08))
+            norm_cost = max(0.28, (x["price"] / norm_ref_price) ** 0.55)
+            raw_vi = norm_perf / norm_cost
+            value_entries.append({**x, "perf_score_norm": round(norm_perf, 1), "role_benchmark": round(bench, 1), "raw_vi": raw_vi})
+
+        max_vi = max((v["raw_vi"] for v in value_entries), default=1.0) or 1.0
+        for v in value_entries:
+            v["value_index"] = round(min(99.5, (v["raw_vi"] / max_vi) * 96.5), 1)
+        value_entries.sort(key=lambda v: (v["value_index"], v["mvp_points"]), reverse=True)
+
+        best_val = value_entries[0] if value_entries else None
+        best_val_bat = next((v for v in value_entries if v["role"] == "BAT"), None)
+        best_val_bowl = next((v for v in value_entries if v["role"] == "BOWL"), None)
+        best_val_ar = next((v for v in value_entries if v["role"] == "AR"), None)
+        best_val_uncapped = next((v for v in value_entries if not v["is_capped"]), None)
+        biggest_bargain = max(
+            [v for v in value_entries if v["price"] <= norm_ref_price * 0.6],
+            key=lambda v: v["value_index"],
+            default=best_val,
+        )
+        exp_under = min(
+            [v for v in value_entries if v["price"] >= norm_ref_price * 0.8],
+            key=lambda v: v["value_index"],
+            default=None,
+        )
+
+        slump_cands = [x for x in qual if x["is_slump"]] or [x for x in qual if x["price"] >= 300.0]
+        underperformer = min(slump_cands, key=lambda x: x["mvp_points"], default=None)
+        consistent_cands = [x for x in qual if x["matches"] >= 5] or qual
+        most_consistent_player = max(
+            consistent_cands,
+            key=lambda x: (x["mvp_points"] / max(1, x["matches"])) - (
+                (max(x["match_pts_history"]) - min(x["match_pts_history"])) * 0.12 if x["match_pts_history"] else 0.0
+            ),
+        )
+        if breakout_p and len(headlines) < 12:
+            headlines.append(f"Unexpected hero: {breakout_p['full_name']} ({breakout_p['team_code']}) surges to {round(breakout_p['mvp_points'], 1)} MVP pts.")
+        if underperformer and len(headlines) < 12:
+            headlines.append(f"Form slump: {underperformer['full_name']} ({underperformer['team_code']}) struggled for impact.")
+        most_impactful_injury = max(
+            [e for e in scenario_events if e["kind"] == "injury"],
+            key=lambda e: e["duration"],
+            default=None,
+        )
+
+        awards = {
+            "status": "ok",
+            "mvp": {"full_name": mvp["full_name"], "team_code": mvp["team_code"], "points": round(mvp["mvp_points"], 1), "runs": mvp["runs"], "wickets": mvp["wickets"]},
+            "best_batter": {
+                "full_name": best_bat["full_name"],
+                "team_code": best_bat["team_code"],
+                "runs": best_bat["runs"],
+                "strike_rate": round((best_bat["runs"] / max(1, best_bat["balls_faced"])) * 100.0, 1),
+                "average": round(best_bat["runs"] / max(1, best_bat["matches"]), 1),
+            },
+            "best_bowler": {
+                "full_name": best_bowl["full_name"],
+                "team_code": best_bowl["team_code"],
+                "wickets": best_bowl["wickets"],
+                "economy": round(best_bowl["runs_conceded"] / max(1.0, best_bowl["overs_bowled"]), 2),
+            },
+            "best_all_rounder": {"full_name": best_ar["full_name"], "team_code": best_ar["team_code"], "runs": best_ar["runs"], "wickets": best_ar["wickets"]} if best_ar else None,
+            "best_wicketkeeper": {"full_name": best_wk["full_name"], "team_code": best_wk["team_code"], "runs": best_wk["runs"], "dismissals": best_wk["catches"] + best_wk["stumpings"]} if best_wk else None,
+            "best_finisher": {"full_name": best_finisher["full_name"], "team_code": best_finisher["team_code"], "runs": best_finisher["runs"], "strike_rate": round((best_finisher["runs"] / max(1, best_finisher["balls_faced"])) * 100.0, 1)} if best_finisher else None,
+            "emerging_player": {"full_name": emerging["full_name"], "team_code": emerging["team_code"], "points": round(emerging["mvp_points"], 1)} if emerging else None,
+            "best_captaincy_impact": {"full_name": best_captain["full_name"], "team_code": best_captain["team_code"], "wins": stand_map.get(best_captain["team_code"], {}).get("won", 0)} if best_captain else None,
+            "breakout_player": {"full_name": breakout_p["full_name"], "team_code": breakout_p["team_code"], "points": round(breakout_p["mvp_points"], 1)},
+            "best_auction_purchase": {"full_name": best_val["full_name"], "team_code": best_val["team_code"], "price": best_val["price"], "value_index": best_val["value_index"]} if best_val else None,
+            "best_value_buy": {
+                "full_name": best_val["full_name"],
+                "team_code": best_val["team_code"],
+                "price": best_val["price"],
+                "value_index": best_val["value_index"],
+                "performance_score": best_val["perf_score_norm"],
+                "mvp_points": round(best_val["mvp_points"], 1),
+                "explanation": f"Delivered {round(best_val['mvp_points'], 1)} MVP pts across {best_val['matches']} matches (Value Index {best_val['value_index']}/100).",
+            } if best_val else None,
+            "best_value_batter": {"full_name": best_val_bat["full_name"], "team_code": best_val_bat["team_code"], "value_index": best_val_bat["value_index"], "price": best_val_bat["price"]} if best_val_bat else None,
+            "best_value_bowler": {"full_name": best_val_bowl["full_name"], "team_code": best_val_bowl["team_code"], "value_index": best_val_bowl["value_index"], "price": best_val_bowl["price"]} if best_val_bowl else None,
+            "best_value_all_rounder": {"full_name": best_val_ar["full_name"], "team_code": best_val_ar["team_code"], "value_index": best_val_ar["value_index"], "price": best_val_ar["price"]} if best_val_ar else None,
+            "best_value_uncapped": {"full_name": best_val_uncapped["full_name"], "team_code": best_val_uncapped["team_code"], "value_index": best_val_uncapped["value_index"], "price": best_val_uncapped["price"]} if best_val_uncapped else None,
+            "biggest_bargain": {"full_name": biggest_bargain["full_name"], "team_code": biggest_bargain["team_code"], "value_index": biggest_bargain["value_index"], "price": biggest_bargain["price"]} if biggest_bargain else None,
+            "most_expensive_underperformer": {"full_name": exp_under["full_name"], "team_code": exp_under["team_code"], "value_index": exp_under["value_index"], "price": exp_under["price"]} if exp_under else None,
+            "top_5_value_buys": [
+                {
+                    "full_name": v["full_name"],
+                    "team_code": v["team_code"],
+                    "role": v["role"],
+                    "acquisition_type": v["acquisition_type"],
+                    "purchase_price": v["price"],
+                    "performance_score": v["perf_score_norm"],
+                    "role_benchmark": v["role_benchmark"],
+                    "value_index": v["value_index"],
+                    "matches_played": v["matches"],
+                    "data_confidence": v["rating_status"],
+                }
+                for v in value_entries[:5]
+            ],
+            "biggest_underperformer": {"full_name": underperformer["full_name"], "team_code": underperformer["team_code"], "points": round(underperformer["mvp_points"], 1)} if underperformer else None,
+            "most_consistent_player": {"full_name": most_consistent_player["full_name"], "team_code": most_consistent_player["team_code"], "points": round(most_consistent_player["mvp_points"], 1)},
+            "most_impactful_scenario": most_impactful_injury["message"] if most_impactful_injury else "Balanced tournament conditions with no prolonged star injuries.",
+        }
 
     # Data-driven per-franchise explanation
     team_narratives: dict[str, str] = {}
@@ -826,16 +984,8 @@ def _run_full_tournament_once(
                 f"{code} missed playoffs (#{row['pos']}, {row['won']}W-{row['lost']}L, NRR {row['nrr']:+.3f}).{slump_note}"
             )
 
-    awards = {
-        "mvp": {"full_name": mvp["full_name"], "team_code": mvp["team_code"], "points": round(mvp["mvp_points"], 1)} if mvp else None,
-        "best_batter": {"full_name": best_bat["full_name"], "team_code": best_bat["team_code"], "runs": best_bat["runs"]} if best_bat else None,
-        "best_bowler": {"full_name": best_bowl["full_name"], "team_code": best_bowl["team_code"], "wickets": best_bowl["wickets"]} if best_bowl else None,
-        "breakout_player": {"full_name": breakout_p["full_name"], "team_code": breakout_p["team_code"], "points": round(breakout_p["mvp_points"], 1)} if breakout_p else None,
-        "best_auction_purchase": {"full_name": best_buy["full_name"], "team_code": best_buy["team_code"], "price": best_buy["price"]} if best_buy else None,
-        "biggest_underperformer": {"full_name": underperformer["full_name"], "team_code": underperformer["team_code"], "points": round(underperformer["mvp_points"], 1)} if underperformer else None,
-        "most_consistent_player": {"full_name": most_consistent_player["full_name"], "team_code": most_consistent_player["team_code"], "points": round(most_consistent_player["mvp_points"], 1)} if most_consistent_player else None,
-        "most_impactful_scenario": most_impactful_injury["message"] if most_impactful_injury else "Balanced tournament conditions with no prolonged star injuries.",
-    }
+    # Data-driven per-franchise explanation (already computed above)
+    pass
 
     return {
         "run_id": run_id,
@@ -959,6 +1109,7 @@ def simulate_tournament(
             capture_scorecards=True,
             scenario_mode=scenario_mode,
             max_os_in_xi=rule.max_overseas_in_xi,
+            total_purse=rule.total_purse,
         )
         sim_runs.append(sim_res)
 

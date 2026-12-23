@@ -265,43 +265,57 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({ roomCode, onOpenLineup
         </div>
       </div>
 
-      {/* Awards Grid */}
-      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        {[
-          { label: "Best Batter", p: results.awards.best_batter, sub: results.awards.best_batter?.stats.runs ? `${results.awards.best_batter.stats.runs} runs` : undefined },
-          { label: "Best Bowler", p: results.awards.best_bowler, sub: results.awards.best_bowler?.stats.wickets ? `${results.awards.best_bowler.stats.wickets} wkts` : undefined },
-          { label: "Best All-Rounder", p: results.awards.best_all_rounder, sub: results.awards.best_all_rounder?.perf_score ? `Score ${results.awards.best_all_rounder.perf_score}` : undefined },
-          { label: "Best Value Buy", p: results.awards.best_value, sub: results.awards.best_value ? formatMoney(results.awards.best_value.price, results.currency) : undefined },
-          { label: "Most Expensive Buy", p: results.awards.most_expensive, sub: results.awards.most_expensive ? formatMoney(results.awards.most_expensive.price, results.currency) : undefined },
-          { label: "Biggest Auction Mistake", p: results.awards.biggest_mistake, sub: results.awards.biggest_mistake ? formatMoney(results.awards.biggest_mistake.price, results.currency) : undefined },
-        ].map((card) => (
-          <div key={card.label} className="broadcast-card p-4 space-y-1">
-            <div className="text-[10px] uppercase tracking-widest text-amber-400 font-semibold flex items-center gap-1">
-              <Award className="w-3 h-3" /> {card.label}
+      {/* Pre-Simulation Notice / Historical Reference */}
+      {!tourney && (
+        <div className="broadcast-card p-4 border border-amber-500/30 bg-amber-500/5 text-xs text-amber-200 flex items-center justify-between gap-3">
+          <span>
+            <strong>Simulated Tournament Awards:</strong> Awards will appear after tournament completion. Click <strong>Simulate</strong> above to generate dynamic, run-specific award winners and Value Index rankings.
+          </span>
+        </div>
+      )}
+
+      {/* Historical Season Stat Reference (Pre-Simulation) */}
+      <div className="space-y-2">
+        <div className="text-[11px] font-semibold uppercase tracking-widest text-slate-400">
+          Historical Season Stat Reference (Actual IPL {results.season_year} Stats — Not Simulated Tournament Awards)
+        </div>
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {[
+            { label: "Hist. Best Batter", p: results.awards.best_batter, sub: results.awards.best_batter?.stats.runs ? `${results.awards.best_batter.stats.runs} runs` : undefined },
+            { label: "Hist. Best Bowler", p: results.awards.best_bowler, sub: results.awards.best_bowler?.stats.wickets ? `${results.awards.best_bowler.stats.wickets} wkts` : undefined },
+            { label: "Hist. Best All-Rounder", p: results.awards.best_all_rounder, sub: results.awards.best_all_rounder?.perf_score ? `Score ${results.awards.best_all_rounder.perf_score}` : undefined },
+            { label: "Hist. Value Buy", p: results.awards.best_value, sub: results.awards.best_value ? formatMoney(results.awards.best_value.price, results.currency) : undefined },
+            { label: "Most Expensive Buy", p: results.awards.most_expensive, sub: results.awards.most_expensive ? formatMoney(results.awards.most_expensive.price, results.currency) : undefined },
+            { label: "Biggest Auction Mistake", p: results.awards.biggest_mistake, sub: results.awards.biggest_mistake ? formatMoney(results.awards.biggest_mistake.price, results.currency) : undefined },
+          ].map((card) => (
+            <div key={card.label} className="broadcast-card p-4 space-y-1">
+              <div className="text-[10px] uppercase tracking-widest text-amber-400 font-semibold flex items-center gap-1">
+                <Award className="w-3 h-3" /> {card.label}
+              </div>
+              {card.p ? (
+                <>
+                  <div className="font-semibold text-white text-sm">{card.p.full_name}</div>
+                  <div className="text-xs text-slate-400">
+                    {card.p.team_code} · {card.sub || "Rated"}
+                  </div>
+                </>
+              ) : (
+                <div className="text-xs text-slate-500">Insufficient data</div>
+              )}
             </div>
-            {card.p ? (
-              <>
-                <div className="font-semibold text-white text-sm">{card.p.full_name}</div>
-                <div className="text-xs text-slate-400">
-                  {card.p.team_code} · {card.sub || "Rated"}
-                </div>
-              </>
-            ) : (
-              <div className="text-xs text-slate-500">N/A (no rated data)</div>
-            )}
-          </div>
-        ))}
-        {results.awards.best_ai_strategy && (
-          <div className="broadcast-card p-4 space-y-1 sm:col-span-2">
-            <div className="text-[10px] uppercase tracking-widest text-indigo-400 font-semibold flex items-center gap-1">
-              <Bot className="w-3 h-3" /> Best AI Strategy
+          ))}
+          {results.awards.best_ai_strategy && (
+            <div className="broadcast-card p-4 space-y-1 sm:col-span-2">
+              <div className="text-[10px] uppercase tracking-widest text-indigo-400 font-semibold flex items-center gap-1">
+                <Bot className="w-3 h-3" /> Best AI Strategy
+              </div>
+              <div className="font-semibold text-white text-sm">
+                {results.awards.best_ai_strategy.team_name} ({results.awards.best_ai_strategy.ai_personality})
+              </div>
+              <div className="text-xs text-slate-400">Total Score {results.awards.best_ai_strategy.total_score}</div>
             </div>
-            <div className="font-semibold text-white text-sm">
-              {results.awards.best_ai_strategy.team_name} ({results.awards.best_ai_strategy.ai_personality})
-            </div>
-            <div className="text-xs text-slate-400">Total Score {results.awards.best_ai_strategy.total_score}</div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* Rankings Table + Dual Analytics Charts */}
@@ -753,15 +767,21 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({ roomCode, onOpenLineup
                   </select>
                 </div>
 
-                {/* Run Awards */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
+                {/* Run Awards (Dynamic Simulated Results) */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 text-xs">
                   {[
-                    { label: "Champion", val: activeRun.champion_code },
-                    { label: "MVP", val: activeRun.awards?.mvp ? `${activeRun.awards.mvp.full_name} (${activeRun.awards.mvp.team_code})` : "—" },
-                    { label: "Best Batter", val: activeRun.awards?.best_batter ? `${activeRun.awards.best_batter.full_name} (${activeRun.awards.best_batter.runs}r)` : "—" },
-                    { label: "Best Bowler", val: activeRun.awards?.best_bowler ? `${activeRun.awards.best_bowler.full_name} (${activeRun.awards.best_bowler.wickets}w)` : "—" },
-                    { label: "Breakout Star", val: activeRun.awards?.breakout_player ? `${activeRun.awards.breakout_player.full_name}` : "—" },
-                    { label: "Underperformer", val: activeRun.awards?.biggest_underperformer ? `${activeRun.awards.biggest_underperformer.full_name}` : "—" },
+                    { label: "Champion", val: activeRun.champion_code || "Insufficient data" },
+                    { label: "MVP", val: activeRun.awards?.mvp ? `${activeRun.awards.mvp.full_name} (${activeRun.awards.mvp.team_code} · ${activeRun.awards.mvp.points} pts)` : "Insufficient data" },
+                    { label: "Best Batter", val: activeRun.awards?.best_batter ? `${activeRun.awards.best_batter.full_name} (${activeRun.awards.best_batter.runs}r · SR ${activeRun.awards.best_batter.strike_rate})` : "Insufficient data" },
+                    { label: "Best Bowler", val: activeRun.awards?.best_bowler ? `${activeRun.awards.best_bowler.full_name} (${activeRun.awards.best_bowler.wickets}w · Econ ${activeRun.awards.best_bowler.economy})` : "Insufficient data" },
+                    { label: "Best All-Rounder", val: activeRun.awards?.best_all_rounder ? `${activeRun.awards.best_all_rounder.full_name} (${activeRun.awards.best_all_rounder.runs}r/${activeRun.awards.best_all_rounder.wickets}w)` : "Insufficient data" },
+                    { label: "Best Wicketkeeper", val: activeRun.awards?.best_wicketkeeper ? `${activeRun.awards.best_wicketkeeper.full_name} (${activeRun.awards.best_wicketkeeper.dismissals} dism)` : "Insufficient data" },
+                    { label: "Best Finisher", val: activeRun.awards?.best_finisher ? `${activeRun.awards.best_finisher.full_name} (SR ${activeRun.awards.best_finisher.strike_rate})` : "Insufficient data" },
+                    { label: "Emerging Player", val: activeRun.awards?.emerging_player ? `${activeRun.awards.emerging_player.full_name} (${activeRun.awards.emerging_player.team_code})` : "Insufficient data" },
+                    { label: "Best Captaincy", val: activeRun.awards?.best_captaincy_impact ? `${activeRun.awards.best_captaincy_impact.full_name} (${activeRun.awards.best_captaincy_impact.wins}W)` : "Insufficient data" },
+                    { label: "Most Consistent", val: activeRun.awards?.most_consistent_player ? `${activeRun.awards.most_consistent_player.full_name}` : "Insufficient data" },
+                    { label: "Breakout Star", val: activeRun.awards?.breakout_player ? `${activeRun.awards.breakout_player.full_name} (${activeRun.awards.breakout_player.team_code})` : "Insufficient data" },
+                    { label: "Underperformer", val: activeRun.awards?.biggest_underperformer ? `${activeRun.awards.biggest_underperformer.full_name}` : "Insufficient data" },
                   ].map((item) => (
                     <div key={item.label} className="bg-slate-950/70 border border-slate-800 rounded-lg p-2.5">
                       <div className="text-[10px] uppercase text-slate-400">{item.label}</div>
@@ -769,6 +789,79 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({ roomCode, onOpenLineup
                     </div>
                   ))}
                 </div>
+
+                {/* Best Value Buy (Performance-to-Price Value Index) & Top 5 Comparison */}
+                {activeRun.awards?.best_value_buy && (
+                  <div className="bg-slate-950/75 border border-emerald-500/30 rounded-xl p-4 space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[10px] uppercase font-bold text-emerald-400 tracking-wider">
+                          Best Value Buy (Performance-to-Price Value Index)
+                        </div>
+                        <div className="text-base font-bold text-white mt-0.5">
+                          {activeRun.awards.best_value_buy.full_name} ({activeRun.awards.best_value_buy.team_code}) — Purchased for{" "}
+                          {formatMoney(activeRun.awards.best_value_buy.price, results.currency)}
+                        </div>
+                        <div className="text-[11px] text-slate-300">{activeRun.awards.best_value_buy.explanation}</div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-[10px] uppercase text-slate-400">Value Index</div>
+                        <div className="text-2xl font-extrabold text-emerald-300">
+                          {activeRun.awards.best_value_buy.value_index}/100
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-2 border-t border-slate-800/80">
+                      {[
+                        ["Value Batter", activeRun.awards.best_value_batter],
+                        ["Value Bowler", activeRun.awards.best_value_bowler],
+                        ["Value All-Rounder", activeRun.awards.best_value_all_rounder],
+                        ["Value Uncapped", activeRun.awards.best_value_uncapped],
+                        ["Biggest Bargain", activeRun.awards.biggest_bargain],
+                        ["Exp. Underperformer", activeRun.awards.most_expensive_underperformer],
+                      ].map(([lbl, obj]: any) => (
+                        <div key={lbl} className="rounded bg-slate-900/90 p-2">
+                          <div className="text-[10px] text-slate-400">{lbl}</div>
+                          <div className="font-semibold text-white truncate">
+                            {obj ? `${obj.full_name} (${obj.value_index})` : "Insufficient data"}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {activeRun.awards.top_5_value_buys && activeRun.awards.top_5_value_buys.length > 0 && (
+                      <div className="overflow-x-auto pt-2 border-t border-slate-800/80">
+                        <table className="w-full text-[11px]">
+                          <thead>
+                            <tr className="text-left text-slate-400 uppercase border-b border-slate-800">
+                              <th className="py-1.5 pr-2">Player</th>
+                              <th className="py-1.5 pr-2">Team</th>
+                              <th className="py-1.5 pr-2">Role</th>
+                              <th className="py-1.5 pr-2 text-right">Price</th>
+                              <th className="py-1.5 pr-2 text-right">Perf Score</th>
+                              <th className="py-1.5 pr-2 text-right">Matches</th>
+                              <th className="py-1.5 text-right">Value Index</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-800/60">
+                            {activeRun.awards.top_5_value_buys.map((vb: any) => (
+                              <tr key={`${vb.full_name}-${vb.team_code}`}>
+                                <td className="py-1.5 pr-2 font-semibold text-white">{vb.full_name}</td>
+                                <td className="py-1.5 pr-2 text-amber-300">{vb.team_code}</td>
+                                <td className="py-1.5 pr-2 text-slate-300">{vb.role} ({vb.acquisition_type})</td>
+                                <td className="py-1.5 pr-2 text-right font-mono">{formatMoney(vb.purchase_price, results.currency)}</td>
+                                <td className="py-1.5 pr-2 text-right text-sky-300">{vb.performance_score}</td>
+                                <td className="py-1.5 pr-2 text-right text-slate-300">{vb.matches_played}</td>
+                                <td className="py-1.5 text-right font-bold text-emerald-300">{vb.value_index}/100</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Tournament News & Scenario Events */}
                 {activeRun.headlines && activeRun.headlines.length > 0 && (

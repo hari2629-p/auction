@@ -283,6 +283,7 @@ class AuctionRoom(Base):
     normal_queue_backup_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     blind_lot_order: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     rtm_analytics_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    pre_auction_mode: Mapped[str] = mapped_column(String(32), default="authentic_historical", nullable=False)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -306,6 +307,7 @@ class AuctionParticipant(Base):
     display_name: Mapped[str] = mapped_column(String(60), nullable=False)
     session_token: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
     is_host: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    role: Mapped[str] = mapped_column(String(24), default="franchise_owner", nullable=False)  # franchise_owner, auctioneer, spectator
     is_ready: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_connected: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     auto_skip: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -334,6 +336,9 @@ class AuctionTeam(Base):
     retentions_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     is_disconnected_ai_takeover: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     submitted_xi_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    custom_retentions_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    rtm_shortlist_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    pre_auction_confirmed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     room: Mapped["AuctionRoom"] = relationship("AuctionRoom", back_populates="auction_teams")
     team: Mapped["Team"] = relationship("Team")

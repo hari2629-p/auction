@@ -142,7 +142,13 @@ export const App: React.FC = () => {
         )}
 
         {screen === "retentions" && room && (
-          <RetentionsPage room={room} onNavigate={setScreen} />
+          <RetentionsPage
+            room={room}
+            sessionToken={sessionToken}
+            participantId={participantId}
+            onRoomUpdated={setRoom}
+            onNavigate={setScreen}
+          />
         )}
 
         {screen === "auction" && room && (

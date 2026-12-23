@@ -7,15 +7,19 @@ from app.db.database import get_db
 from app.db.models import AuctionParticipant, AuctionRoom, AuctionTeam
 from app.schemas.api_schemas import (
     AcceleratedRequirementsRequest,
+    AssignRoleRequest,
     AutoSkipRequest,
     BidRequest,
     CreateRoomRequest,
+    CustomRetentionsRequest,
     HostActionRequest,
     JoinRoomRequest,
+    PreAuctionModeRequest,
     PredictionRequest,
     ReadyRequest,
     RtmCounterRequest,
     RtmDecisionRequest,
+    RtmShortlistRequest,
     SelectTeamRequest,
     SkipEntireVoteRequest,
     UpdateRoomConfigRequest,
@@ -25,6 +29,7 @@ from app.services.auction_engine import (
     complete_auction,
     end_accelerated_round,
     initiate_skip_entire_auction,
+    is_auction_controller,
     launch_accelerated_round,
     pause_auction,
     place_bid,
@@ -95,6 +100,7 @@ async def api_create_room(body: CreateRoomRequest, db: Session = Depends(get_db)
             enable_retentions=body.enable_retentions,
             enable_rtm=body.enable_rtm,
             purse_mode=body.purse_mode,
+            host_role=body.host_role,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -115,6 +121,7 @@ async def api_join_room(code: str, body: JoinRoomRequest, db: Session = Depends(
             room_code=code,
             display_name=body.display_name,
             session_token=body.session_token,
+            role=body.role,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -223,20 +230,21 @@ async def api_update_config(code: str, body: UpdateRoomConfigRequest, db: Sessio
 async def api_start_auction(code: str, body: HostActionRequest, db: Session = Depends(get_db)):
     room = _get_room_or_404(db, code)
     participant = _get_participant_or_403(db, room, body.session_token)
-    if not participant.is_host:
-        raise HTTPException(status_code=403, detail="Only the host can start the auction.")
+    if not is_auction_controller(room, participant):
+        raise HTTPException(status_code=403, detail="Only the assigned Auctioneer or Room Host can start the auction.")
 
-    # Auto-assign a franchise to host if none selected yet
-    host_team = db.query(AuctionTeam).filter(AuctionTeam.room_id == room.id, AuctionTeam.participant_id == participant.id).first()
-    if not host_team:
-        open_team = db.query(AuctionTeam).filter(AuctionTeam.room_id == room.id, AuctionTeam.participant_id == None).first()  # noqa: E711
-        if open_team:
-            open_team.participant_id = participant.id
-            open_team.is_ai = False
-            db.flush()
+    # Auto-assign a franchise to host only if host is a franchise_owner without a team
+    if participant.role == "franchise_owner":
+        host_team = db.query(AuctionTeam).filter(AuctionTeam.room_id == room.id, AuctionTeam.participant_id == participant.id).first()
+        if not host_team:
+            open_team = db.query(AuctionTeam).filter(AuctionTeam.room_id == room.id, AuctionTeam.participant_id == None).first()  # noqa: E711
+            if open_team:
+                open_team.participant_id = participant.id
+                open_team.is_ai = False
+                db.flush()
 
-    # Check non-host ready statuses only if multiple humans are in room
-    not_ready = [p.display_name for p in room.participants if not p.is_host and not p.is_ready]
+    # Check non-controller franchise owners' ready statuses
+    not_ready = [p.display_name for p in room.participants if not p.is_host and p.role == "franchise_owner" and not p.is_ready]
     if not_ready:
         raise HTTPException(status_code=400, detail=f"Waiting for participant(s) to ready up: {', '.join(not_ready)}")
 
@@ -256,6 +264,8 @@ async def api_start_auction(code: str, body: HostActionRequest, db: Session = De
 async def api_place_bid(code: str, body: BidRequest, db: Session = Depends(get_db)):
     room = _get_room_or_404(db, code)
     participant = _get_participant_or_403(db, room, body.session_token)
+    if participant.role != "franchise_owner":
+        raise HTTPException(status_code=403, detail=f"Participants in '{participant.role}' mode cannot place bids.")
     team = (
         db.query(AuctionTeam)
         .filter(AuctionTeam.room_id == room.id, AuctionTeam.participant_id == participant.id)
@@ -351,6 +361,8 @@ async def api_accelerated_start(code: str, body: HostActionRequest, db: Session 
 async def api_accelerated_requirements(code: str, body: AcceleratedRequirementsRequest, db: Session = Depends(get_db)):
     room = _get_room_or_404(db, code)
     participant = _get_participant_or_403(db, room, body.session_token)
+    if participant.role != "franchise_owner":
+        raise HTTPException(status_code=403, detail=f"Participants in '{participant.role}' mode cannot place bids.")
     team = (
         db.query(AuctionTeam)
         .filter(AuctionTeam.room_id == room.id, AuctionTeam.participant_id == participant.id)
@@ -437,8 +449,8 @@ async def api_rtm_counter(code: str, body: RtmCounterRequest, db: Session = Depe
 async def api_pause(code: str, body: HostActionRequest, db: Session = Depends(get_db)):
     room = _get_room_or_404(db, code)
     participant = _get_participant_or_403(db, room, body.session_token)
-    if not participant.is_host:
-        raise HTTPException(status_code=403, detail="Only the auctioneer (host) can pause.")
+    if not is_auction_controller(room, participant):
+        raise HTTPException(status_code=403, detail="Only the assigned Auctioneer or Host can pause.")
     pause_auction(db, room)
     db.refresh(room)
     state = serialize_room_state(db, room)
@@ -450,8 +462,8 @@ async def api_pause(code: str, body: HostActionRequest, db: Session = Depends(ge
 async def api_resume(code: str, body: HostActionRequest, db: Session = Depends(get_db)):
     room = _get_room_or_404(db, code)
     participant = _get_participant_or_403(db, room, body.session_token)
-    if not participant.is_host:
-        raise HTTPException(status_code=403, detail="Only the auctioneer (host) can resume.")
+    if not is_auction_controller(room, participant):
+        raise HTTPException(status_code=403, detail="Only the assigned Auctioneer or Host can resume.")
     resume_auction(db, room)
     ws_manager.ensure_room_loop(room.room_code)
     ws_manager.reset_ai_cooldown(room.room_code, delay_seconds=1.3)
@@ -463,11 +475,11 @@ async def api_resume(code: str, body: HostActionRequest, db: Session = Depends(g
 
 @router.post("/{code}/close-lot")
 async def api_close_lot(code: str, body: HostActionRequest, db: Session = Depends(get_db)):
-    """Host auctioneer gavel: immediately close bidding on current lot."""
+    """Auctioneer gavel: immediately close bidding on current lot."""
     room = _get_room_or_404(db, code)
     participant = _get_participant_or_403(db, room, body.session_token)
-    if not participant.is_host:
-        raise HTTPException(status_code=403, detail="Only the host can drop the gavel.")
+    if not is_auction_controller(room, participant):
+        raise HTTPException(status_code=403, detail="Only the assigned Auctioneer or Host can drop the gavel.")
     close_current_lot(db, room)
     db.refresh(room)
     state = serialize_room_state(db, room)
@@ -477,15 +489,15 @@ async def api_close_lot(code: str, body: HostActionRequest, db: Session = Depend
 
 @router.post("/{code}/finish-now")
 async def api_finish_now(code: str, body: HostActionRequest, db: Session = Depends(get_db)):
-    """Host can conclude the simulation and generate full results & rankings.
+    """Auctioneer or Host can conclude the simulation and generate full results & rankings.
     Requires explicit confirmation (`force=True`) if any team has fewer than `effective_min_squad` (15) members.
     """
     from app.services.rule_engine import get_team_squad_counts
 
     room = _get_room_or_404(db, code)
     participant = _get_participant_or_403(db, room, body.session_token)
-    if not participant.is_host:
-        raise HTTPException(status_code=403, detail="Only the host can end the auction.")
+    if not is_auction_controller(room, participant):
+        raise HTTPException(status_code=403, detail="Only the assigned Auctioneer or Host can end the auction.")
 
     under_min = []
     for t in room.auction_teams:
@@ -593,3 +605,110 @@ def api_get_demand_analytics(code: str, db: Session = Depends(get_db)):
 
     room = _get_room_or_404(db, code)
     return compute_demand_analytics(db, room)
+
+
+@router.post("/{code}/role")
+async def api_assign_role(code: str, body: AssignRoleRequest, db: Session = Depends(get_db)):
+    from app.services.multiplayer import set_participant_role
+
+    room = _get_room_or_404(db, code)
+    host = _get_participant_or_403(db, room, body.session_token)
+    try:
+        set_participant_role(db, room, host, body.target_participant_id, body.role)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    db.refresh(room)
+    state = serialize_room_state(db, room)
+    await ws_manager.broadcast_state(room.room_code, state)
+    return state
+
+
+@router.get("/{code}/pre-auction")
+def api_get_pre_auction(code: str, token: str = "", db: Session = Depends(get_db)):
+    from app.services.pre_auction import get_pre_auction_overview
+
+    room = _get_room_or_404(db, code)
+    viewer = (
+        db.query(AuctionParticipant)
+        .filter(AuctionParticipant.room_id == room.id, AuctionParticipant.session_token == token)
+        .first()
+        if token
+        else None
+    )
+    return get_pre_auction_overview(db, room, viewer)
+
+
+@router.post("/{code}/pre-auction/mode")
+async def api_set_pre_auction_mode(code: str, body: PreAuctionModeRequest, db: Session = Depends(get_db)):
+    from app.services.pre_auction import set_pre_auction_mode
+
+    room = _get_room_or_404(db, code)
+    participant = _get_participant_or_403(db, room, body.session_token)
+    ok, msg = set_pre_auction_mode(db, room, participant, body.mode)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    db.refresh(room)
+    state = serialize_room_state(db, room)
+    await ws_manager.broadcast_state(room.room_code, state)
+    return {"message": msg, "room": state}
+
+
+@router.post("/{code}/pre-auction/retentions")
+async def api_update_custom_retentions(code: str, body: CustomRetentionsRequest, db: Session = Depends(get_db)):
+    from app.services.pre_auction import get_pre_auction_overview, update_team_custom_retentions
+
+    room = _get_room_or_404(db, code)
+    participant = _get_participant_or_403(db, room, body.session_token)
+    team = (
+        db.query(AuctionTeam)
+        .filter(AuctionTeam.room_id == room.id, AuctionTeam.participant_id == participant.id)
+        .first()
+    )
+    if not team:
+        raise HTTPException(status_code=400, detail="You do not control a franchise in this room.")
+    ok, msg, _ = update_team_custom_retentions(db, room, team, body.season_player_ids)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    db.refresh(room)
+    await ws_manager.broadcast_state(room.room_code, serialize_room_state(db, room))
+    return {"message": msg, "overview": get_pre_auction_overview(db, room, participant)}
+
+
+@router.post("/{code}/pre-auction/rtm-shortlist")
+def api_update_rtm_shortlist(code: str, body: RtmShortlistRequest, db: Session = Depends(get_db)):
+    from app.services.pre_auction import get_pre_auction_overview, update_team_rtm_shortlist
+
+    room = _get_room_or_404(db, code)
+    participant = _get_participant_or_403(db, room, body.session_token)
+    team = (
+        db.query(AuctionTeam)
+        .filter(AuctionTeam.room_id == room.id, AuctionTeam.participant_id == participant.id)
+        .first()
+    )
+    if not team:
+        raise HTTPException(status_code=400, detail="You do not control a franchise in this room.")
+    ok, msg = update_team_rtm_shortlist(db, room, team, body.shortlist)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"message": msg, "overview": get_pre_auction_overview(db, room, participant)}
+
+
+@router.post("/{code}/pre-auction/confirm")
+async def api_confirm_pre_auction(code: str, body: HostActionRequest, db: Session = Depends(get_db)):
+    from app.services.pre_auction import confirm_team_pre_auction, get_pre_auction_overview
+
+    room = _get_room_or_404(db, code)
+    participant = _get_participant_or_403(db, room, body.session_token)
+    team = (
+        db.query(AuctionTeam)
+        .filter(AuctionTeam.room_id == room.id, AuctionTeam.participant_id == participant.id)
+        .first()
+    )
+    if not team:
+        raise HTTPException(status_code=400, detail="You do not control a franchise in this room.")
+    ok, msg = confirm_team_pre_auction(db, room, team)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    db.refresh(room)
+    await ws_manager.broadcast_state(room.room_code, serialize_room_state(db, room))
+    return {"message": msg, "overview": get_pre_auction_overview(db, room, participant)}

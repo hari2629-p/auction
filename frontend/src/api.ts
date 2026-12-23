@@ -57,12 +57,13 @@ export const api = {
     enable_retentions: boolean;
     enable_rtm: boolean;
     purse_mode: string;
+    host_role?: string;
   }) =>
     req<{ session_token: string; participant_id: number; room: RoomState }>("/api/rooms", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  joinRoom: (code: string, payload: { display_name: string; session_token?: string | null }) =>
+  joinRoom: (code: string, payload: { display_name: string; session_token?: string | null; role?: string }) =>
     req<{ session_token: string; participant_id: number; reconnected: boolean; room: RoomState }>(
       `/api/rooms/${encodeURIComponent(code)}/join`,
       { method: "POST", body: JSON.stringify(payload) }
@@ -268,6 +269,33 @@ export const api = {
     }),
   endAcceleratedRound: (code: string, session_token: string) =>
     req<RoomState>(`/api/rooms/${encodeURIComponent(code)}/accelerated/end`, {
+      method: "POST",
+      body: JSON.stringify({ session_token }),
+    }),
+  assignRole: (code: string, session_token: string, target_participant_id: number, role: string) =>
+    req<RoomState>(`/api/rooms/${encodeURIComponent(code)}/role`, {
+      method: "POST",
+      body: JSON.stringify({ session_token, target_participant_id, role }),
+    }),
+  getPreAuction: (code: string, token = "") =>
+    req<any>(`/api/rooms/${encodeURIComponent(code)}/pre-auction?token=${encodeURIComponent(token)}`),
+  setPreAuctionMode: (code: string, session_token: string, mode: "authentic_historical" | "custom") =>
+    req<{ message: string; room: RoomState }>(`/api/rooms/${encodeURIComponent(code)}/pre-auction/mode`, {
+      method: "POST",
+      body: JSON.stringify({ session_token, mode }),
+    }),
+  updateCustomRetentions: (code: string, session_token: string, season_player_ids: number[]) =>
+    req<{ message: string; overview: any }>(`/api/rooms/${encodeURIComponent(code)}/pre-auction/retentions`, {
+      method: "POST",
+      body: JSON.stringify({ session_token, season_player_ids }),
+    }),
+  updateRtmShortlist: (code: string, session_token: string, shortlist: Array<{ season_player_id: number; priority: string; notes?: string }>) =>
+    req<{ message: string; overview: any }>(`/api/rooms/${encodeURIComponent(code)}/pre-auction/rtm-shortlist`, {
+      method: "POST",
+      body: JSON.stringify({ session_token, shortlist }),
+    }),
+  confirmPreAuction: (code: string, session_token: string) =>
+    req<{ message: string; overview: any }>(`/api/rooms/${encodeURIComponent(code)}/pre-auction/confirm`, {
       method: "POST",
       body: JSON.stringify({ session_token }),
     }),

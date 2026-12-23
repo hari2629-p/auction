@@ -25,7 +25,11 @@ export const LobbyRoomPage: React.FC<LobbyRoomPageProps> = ({
 
   const me = room.participants.find((p) => p.id === participantId);
   const isHost = Boolean(me?.is_host);
-  const humanCount = room.participants.length;
+  const isController = Boolean(
+    me?.role === "auctioneer" || (isHost && !room.auctioneer_participant_id)
+  );
+  const myRole = me?.role || "franchise_owner";
+  const humanCount = room.participants.filter((p) => (p.role || "franchise_owner") === "franchise_owner").length;
   const aiTeamCount = room.teams.filter((t) => t.is_ai).length;
 
   const copyCode = async () => {
@@ -75,7 +79,7 @@ export const LobbyRoomPage: React.FC<LobbyRoomPageProps> = ({
             <Eye className="w-3.5 h-3.5" /> Retentions
           </button>
 
-          {room.status === "lobby" && !isHost && me && (
+          {room.status === "lobby" && !isController && me && myRole === "franchise_owner" && (
             <button
               disabled={busy}
               onClick={() => runAction(() => api.setReady(room.room_code, sessionToken, !me.is_ready))}
@@ -85,7 +89,7 @@ export const LobbyRoomPage: React.FC<LobbyRoomPageProps> = ({
             </button>
           )}
 
-          {room.status === "lobby" && isHost && (
+          {room.status === "lobby" && isController && (
             <>
               <button
                 disabled={busy}
@@ -213,7 +217,7 @@ export const LobbyRoomPage: React.FC<LobbyRoomPageProps> = ({
               return (
                 <button
                   key={t.id}
-                  disabled={room.status !== "lobby" || takenByOther || busy}
+                  disabled={room.status !== "lobby" || takenByOther || busy || myRole !== "franchise_owner"}
                   onClick={() => runAction(() => api.selectTeam(room.room_code, sessionToken, t.id))}
                   className={`text-left p-4 rounded-xl border transition-all relative overflow-hidden ${
                     mine
@@ -278,21 +282,48 @@ export const LobbyRoomPage: React.FC<LobbyRoomPageProps> = ({
               {room.participants.map((p) => (
                 <div
                   key={p.id}
-                  className="flex items-center justify-between bg-slate-900/75 border border-slate-800 rounded-lg px-3 py-2 text-xs"
+                  className="flex flex-wrap items-center justify-between gap-2 bg-slate-900/75 border border-slate-800 rounded-lg px-3 py-2 text-xs"
                 >
                   <div className="flex items-center gap-2">
                     <span className={`w-2 h-2 rounded-full ${p.is_connected ? "bg-emerald-400" : "bg-rose-400"}`} />
                     <span className="text-white font-medium">{p.display_name}</span>
                     {p.is_host && <Crown className="w-3.5 h-3.5 text-amber-400" />}
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase ${
+                        p.role === "auctioneer"
+                          ? "bg-purple-500/20 text-purple-300 border border-purple-500/40"
+                          : p.role === "spectator"
+                          ? "bg-slate-800 text-slate-400"
+                          : "bg-sky-500/15 text-sky-300"
+                      }`}
+                    >
+                      {(p.role || "franchise_owner").replace("_", " ")}
+                    </span>
                     {p.selected_team_code && (
                       <span className="px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-bold text-[10px]">
                         {p.selected_team_code}
                       </span>
                     )}
                   </div>
-                  <span className={p.is_ready ? "text-emerald-400 font-semibold" : "text-slate-500"}>
-                    {p.is_ready ? "Ready" : "Waiting"}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {isHost && room.status === "lobby" && (
+                      <select
+                        value={p.role || "franchise_owner"}
+                        onChange={(e) =>
+                          runAction(() => api.assignRole(room.room_code, sessionToken, p.id, e.target.value))
+                        }
+                        className="bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-[10px] text-slate-200"
+                        title="Assign participant role"
+                      >
+                        <option value="franchise_owner">Franchise Owner</option>
+                        <option value="auctioneer">Auctioneer</option>
+                        <option value="spectator">Spectator</option>
+                      </select>
+                    )}
+                    <span className={p.is_ready ? "text-emerald-400 font-semibold" : "text-slate-500"}>
+                      {p.is_ready ? "Ready" : "Waiting"}
+                    </span>
+                  </div>
                 </div>
               ))}
             </div>

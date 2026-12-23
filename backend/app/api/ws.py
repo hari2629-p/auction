@@ -69,7 +69,14 @@ async def room_websocket(websocket: WebSocket, code: str, token: str = Query(def
                         .filter(AuctionTeam.room_id == room.id, AuctionTeam.participant_id == p.id)
                         .first()
                     )
-                    if owned and room.status in ("live", "paused"):
+                    if p.role == "auctioneer" and room.status == "live":
+                        room.status = "paused"
+                        append_event(
+                            room,
+                            "system",
+                            f"Auctioneer {p.display_name} disconnected — auction paused safely until reconnection or host reassignment.",
+                        )
+                    elif owned and room.status in ("live", "paused"):
                         owned.is_disconnected_ai_takeover = True
                         append_event(
                             room,

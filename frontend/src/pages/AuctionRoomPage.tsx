@@ -23,6 +23,7 @@ import { api } from "../api";
 import { AuctionIntelligencePanels } from "../components/AuctionIntelligencePanels";
 import { PlayerAvatar } from "../components/PlayerAvatar";
 import { PlayerProfileModal } from "../components/PlayerProfileModal";
+import { RtmTrackerSidebar } from "../components/RtmTrackerSidebar";
 import { formatMoney, roleBadgeClass, roleLabel } from "../lib/format";
 import { playBidSound, playGavelSound, playRtmSound } from "../lib/sound";
 import type { AppScreen, LotBoardItem, RoomState } from "../types";
@@ -154,8 +155,8 @@ export const AuctionRoomPage: React.FC<AuctionRoomPageProps> = ({
   };
 
   const me = room.participants.find((p) => p.id === participantId);
-  const isHost = Boolean(me?.is_host);
-  const myTeam = room.teams.find((t) => t.participant_id === participantId);
+  const isHost = Boolean(me?.role === "auctioneer" || (me?.is_host && !room.auctioneer_participant_id));
+  const myTeam = me?.role === "auctioneer" || me?.role === "spectator" ? undefined : room.teams.find((t) => t.participant_id === participantId);
   const lot = room.auction.current_lot;
   const highestTeam = lot?.current_bidder_team_id
     ? room.teams.find((t) => t.id === lot.current_bidder_team_id)
@@ -1346,6 +1347,8 @@ export const AuctionRoomPage: React.FC<AuctionRoomPageProps> = ({
               );
             })}
           </div>
+
+          <RtmTrackerSidebar room={room} onOpenPlayerProfile={(pid) => setProfilePlayerId(pid)} />
         </div>
       </div>
 

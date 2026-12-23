@@ -23,9 +23,11 @@ export const LobbyBrowserPage: React.FC<LobbyBrowserPageProps> = ({
   const [enableRetentions, setEnableRetentions] = useState(true);
   const [enableRtm, setEnableRtm] = useState(true);
   const [purseMode, setPurseMode] = useState("historical");
+  const [hostRole, setHostRole] = useState<"franchise_owner" | "auctioneer" | "spectator">("franchise_owner");
 
   const [joinCode, setJoinCode] = useState("");
   const [joinName, setJoinName] = useState("Challenger");
+  const [joinRole, setJoinRole] = useState<"franchise_owner" | "auctioneer" | "spectator">("franchise_owner");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -63,6 +65,7 @@ export const LobbyBrowserPage: React.FC<LobbyBrowserPageProps> = ({
         enable_retentions: enableRetentions,
         enable_rtm: enableRtm,
         purse_mode: purseMode,
+        host_role: hostRole,
       });
       onRoomEntered({
         roomCode: res.room.room_code,
@@ -90,6 +93,7 @@ export const LobbyBrowserPage: React.FC<LobbyBrowserPageProps> = ({
       const res = await api.joinRoom(code, {
         display_name: existing?.displayName || joinName.trim() || "Player",
         session_token: existing?.sessionToken || null,
+        role: joinRole,
       });
       onRoomEntered({
         roomCode: res.room.room_code,
@@ -218,6 +222,19 @@ export const LobbyBrowserPage: React.FC<LobbyBrowserPageProps> = ({
               </select>
             </label>
 
+            <label className="space-y-1.5 text-xs">
+              <span className="text-slate-300 font-medium">Your Role</span>
+              <select
+                value={hostRole}
+                onChange={(e) => setHostRole(e.target.value as "franchise_owner" | "auctioneer" | "spectator")}
+                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2.5 text-white text-sm focus:border-amber-400 outline-none"
+              >
+                <option value="franchise_owner">Franchise Owner (Bid &amp; Manage)</option>
+                <option value="auctioneer">Auctioneer Only (Control Auction)</option>
+                <option value="spectator">Spectator (Watch Only)</option>
+              </select>
+            </label>
+
             <div className="flex flex-col justify-center gap-2 pt-2 text-xs">
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
@@ -269,6 +286,15 @@ export const LobbyBrowserPage: React.FC<LobbyBrowserPageProps> = ({
                 maxLength={60}
                 className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2.5 text-white text-sm focus:border-amber-400 outline-none"
               />
+              <select
+                value={joinRole}
+                onChange={(e) => setJoinRole(e.target.value as "franchise_owner" | "auctioneer" | "spectator")}
+                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2.5 text-white text-sm focus:border-amber-400 outline-none"
+              >
+                <option value="franchise_owner">Join as Franchise Owner</option>
+                <option value="auctioneer">Join as Auctioneer Only</option>
+                <option value="spectator">Join as Spectator</option>
+              </select>
               <button disabled={busy} onClick={() => handleJoin()} className="secondary-btn w-full">
                 Join Auction Room
               </button>

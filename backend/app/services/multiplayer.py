@@ -65,6 +65,7 @@ def create_room(
     enable_retentions: bool = True,
     enable_rtm: bool = True,
     purse_mode: str = "historical",
+    host_role: str = "franchise_owner",
 ) -> tuple[AuctionRoom, AuctionParticipant]:
     season = db.query(Season).filter(Season.year == season_year).first()
     if not season:
@@ -115,12 +116,14 @@ def create_room(
     db.add(room)
     db.flush()
 
+    valid_role = host_role if host_role in ("franchise_owner", "auctioneer", "spectator") else "franchise_owner"
     token = secrets.token_urlsafe(24)
     host = AuctionParticipant(
         room_id=room.id,
         display_name=host_name.strip()[:60] or "Host",
         session_token=token,
         is_host=True,
+        role=valid_role,
         is_ready=True,
         is_connected=True,
     )
@@ -165,8 +168,9 @@ def join_room(
     room_code: str,
     display_name: str,
     session_token: Optional[str] = None,
+    role: str = "franchise_owner",
 ) -> tuple[AuctionRoom, AuctionParticipant, bool]:
-    """Join or reconnect to a room. Enforces MAX_HUMAN_PLAYERS=8."""
+    """Join or reconnect to a room. Enforces MAX_HUMAN_PLAYERS=8 for franchise owners (auctioneer/spectator do not consume franchise slots)."""
     code = room_code.strip().upper()
     room = db.query(AuctionRoom).filter(AuctionRoom.room_code == code).first()
     if not room:
@@ -196,25 +200,101 @@ def join_room(
             db.refresh(existing)
             return room, existing, True
 
-    current_count = db.query(AuctionParticipant).filter(AuctionParticipant.room_id == room.id).count()
-    if current_count >= MAX_HUMAN_PLAYERS:
-        raise ValueError(f"Room is full (maximum {MAX_HUMAN_PLAYERS} human participants allowed).")
+    valid_role = role if role in ("franchise_owner", "auctioneer", "spectator") else "franchise_owner"
+    if valid_role == "auctioneer":
+        existing_auc = (
+            db.query(AuctionParticipant)
+            .filter(AuctionParticipant.room_id == room.id, AuctionParticipant.role == "auctioneer")
+            .first()
+        )
+        if existing_auc:
+            raise ValueError(f"An Auctioneer ({existing_auc.display_name}) is already assigned to this room.")
+
+    owner_count = (
+        db.query(AuctionParticipant)
+        .filter(AuctionParticipant.room_id == room.id, AuctionParticipant.role == "franchise_owner")
+        .count()
+    )
+    if valid_role == "franchise_owner" and owner_count >= MAX_HUMAN_PLAYERS:
+        raise ValueError(f"Room is full (maximum {MAX_HUMAN_PLAYERS} human franchise owners allowed). Join as Spectator instead.")
 
     token = secrets.token_urlsafe(24)
     participant = AuctionParticipant(
         room_id=room.id,
-        display_name=display_name.strip()[:60] or f"Player {current_count + 1}",
+        display_name=display_name.strip()[:60] or f"Player {owner_count + 1}",
         session_token=token,
         is_host=False,
-        is_ready=False,
+        role=valid_role,
+        is_ready=(valid_role != "franchise_owner"),
         is_connected=True,
     )
     db.add(participant)
-    append_event(room, "system", f"{participant.display_name} joined the lobby ({current_count + 1}/{MAX_HUMAN_PLAYERS}).")
+    role_tag = f" as {valid_role.replace('_', ' ').title()}" if valid_role != "franchise_owner" else ""
+    append_event(room, "system", f"{participant.display_name} joined the lobby{role_tag}.")
     db.commit()
     db.refresh(room)
     db.refresh(participant)
     return room, participant, False
+
+
+def set_participant_role(
+    db: Session,
+    room: AuctionRoom,
+    host: AuctionParticipant,
+    target_participant_id: int,
+    new_role: str,
+) -> AuctionParticipant:
+    """Host assigns or reassigns participant role (franchise_owner, auctioneer, spectator)."""
+    if not host.is_host:
+        raise ValueError("Only the room host can assign participant roles.")
+    if new_role not in ("franchise_owner", "auctioneer", "spectator"):
+        raise ValueError("Invalid role.")
+    target = (
+        db.query(AuctionParticipant)
+        .filter(AuctionParticipant.id == target_participant_id, AuctionParticipant.room_id == room.id)
+        .first()
+    )
+    if not target:
+        raise ValueError("Participant not found in this room.")
+
+    if room.status != "lobby" and new_role != "auctioneer" and target.role != "auctioneer":
+        raise ValueError("Non-auctioneer roles can only be changed while in the lobby.")
+
+    if new_role == "auctioneer":
+        # Demote any previous auctioneer to spectator (or franchise_owner if in lobby)
+        prev_aucs = (
+            db.query(AuctionParticipant)
+            .filter(AuctionParticipant.room_id == room.id, AuctionParticipant.role == "auctioneer", AuctionParticipant.id != target.id)
+            .all()
+        )
+        for pa in prev_aucs:
+            pa.role = "spectator"
+
+    if new_role in ("auctioneer", "spectator"):
+        # Release any owned franchise back to AI
+        owned_teams = (
+            db.query(AuctionTeam)
+            .filter(AuctionTeam.room_id == room.id, AuctionTeam.participant_id == target.id)
+            .all()
+        )
+        for ot in owned_teams:
+            ot.participant_id = None
+            ot.is_ai = True
+            ot.is_disconnected_ai_takeover = False
+    elif new_role == "franchise_owner":
+        owner_count = (
+            db.query(AuctionParticipant)
+            .filter(AuctionParticipant.room_id == room.id, AuctionParticipant.role == "franchise_owner", AuctionParticipant.id != target.id)
+            .count()
+        )
+        if owner_count >= MAX_HUMAN_PLAYERS:
+            raise ValueError(f"All {MAX_HUMAN_PLAYERS} human franchise slots are full.")
+
+    target.role = new_role
+    append_event(room, "system", f"{target.display_name} assigned role: {new_role.replace('_', ' ').title()}.")
+    db.commit()
+    db.refresh(target)
+    return target
 
 
 def select_franchise(
@@ -226,6 +306,8 @@ def select_franchise(
     """Assign a franchise to a human participant, preventing duplicate human ownership."""
     if room.status != "lobby":
         raise ValueError("Franchises can only be selected while in the lobby.")
+    if participant.role in ("auctioneer", "spectator"):
+        raise ValueError(f"Participants with role '{participant.role}' cannot own or control a franchise.")
 
     target = (
         db.query(AuctionTeam)

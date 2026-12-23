@@ -77,6 +77,16 @@ def append_event(room: AuctionRoom, kind: str, message: str, meta: Optional[dict
     room.event_log_json = log[-80:]
 
 
+def is_auction_controller(room: AuctionRoom, participant: AuctionParticipant) -> bool:
+    """Return True if participant is the active Auctioneer, or the Host when no Auctioneer is assigned."""
+    if participant.role == "auctioneer":
+        return True
+    has_auctioneer = any(p.role == "auctioneer" for p in room.participants)
+    if not has_auctioneer and participant.is_host:
+        return True
+    return False
+
+
 def apply_retentions_to_room(db: Session, room: AuctionRoom) -> list[dict]:
     """Apply historically applicable retentions for the room's season once."""
     if not room.enable_retentions:
@@ -100,7 +110,39 @@ def apply_retentions_to_room(db: Session, room: AuctionRoom) -> list[dict]:
     )
     applied: list[dict] = []
     rule: AuctionRule = room.season.rules
+    custom_mode = getattr(room, "pre_auction_mode", "authentic_historical") == "custom"
+    custom_team_ids: set[int] = set()
+
+    if custom_mode:
+        for t in room.auction_teams:
+            if t.custom_retentions_json:
+                custom_team_ids.add(t.team_id)
+                for cr in t.custom_retentions_json:
+                    sp = db.query(SeasonPlayer).filter(SeasonPlayer.id == cr.get("season_player_id")).first()
+                    if not sp:
+                        continue
+                    cost = float(cr.get("cost", 0.0))
+                    if cost > t.remaining_purse:
+                        continue
+                    db.add(
+                        AuctionPurchase(
+                            room_id=room.id,
+                            auction_team_id=t.id,
+                            season_player_id=sp.id,
+                            player_id=sp.player_id,
+                            price=cost,
+                            acquisition_type="retained",
+                            round_number=0,
+                        )
+                    )
+                    t.remaining_purse = round(t.remaining_purse - cost, 2)
+                    t.retentions_count += 1
+                    applied.append({"team_code": t.historical_code, "player_name": sp.player.full_name, "cost": cost, "type": "retained"})
+                    append_event(room, "retention", f"{t.historical_code} retained {sp.player.full_name} for {format_money(cost, rule.currency)}")
+
     for ret in retentions:
+        if custom_mode and ret.team_id in custom_team_ids:
+            continue
         team = (
             db.query(AuctionTeam)
             .filter(AuctionTeam.room_id == room.id, AuctionTeam.team_id == ret.team_id)
@@ -752,16 +794,17 @@ def initiate_skip_entire_auction(db: Session, room: AuctionRoom, participant: Au
     """Host initiates a Skip Entire Auction vote. Never assumes consent for disconnected users."""
     if not room:
         return False, "Auction room not found.", False
-    if not participant.is_host:
-        return False, "Only the room owner can initiate this action.", False
+    if not is_auction_controller(room, participant):
+        return False, "Only the assigned Auctioneer or Room Host can initiate this action.", False
     if room.status == "completed":
         return False, "Auction is already completed.", False
 
-    connected_humans = [p for p in room.participants if p.is_connected]
+    voters = [p for p in room.participants if p.role == "franchise_owner" or p.id == participant.id]
+    connected_humans = [p for p in voters if p.is_connected]
     if not connected_humans:
         return False, "No connected human participants found.", False
 
-    disconnected_humans = [p for p in room.participants if not p.is_connected]
+    disconnected_humans = [p for p in voters if not p.is_connected]
     if disconnected_humans:
         return False, "Cannot skip entire auction while a human participant is disconnected (consent cannot be assumed).", False
 
@@ -887,8 +930,8 @@ def resume_auction(db: Session, room: AuctionRoom) -> None:
 
 def start_accelerated_requirements(db: Session, room: AuctionRoom, participant: AuctionParticipant) -> tuple[bool, str]:
     """Host initiates the Demand-Based Accelerated Auction requirement-collection phase."""
-    if not participant.is_host:
-        return False, "Only the room owner can start the Accelerated Auction."
+    if not is_auction_controller(room, participant):
+        return False, "Only the Auctioneer or Host can start the Accelerated Auction."
     if room.status not in ("live", "paused"):
         return False, "Accelerated Auction can only be started during an active or paused auction."
 
@@ -943,8 +986,8 @@ def launch_accelerated_round(db: Session, room: AuctionRoom, participant: Auctio
     """Build a deduplicated, randomized accelerated pool matching requested roles and start bidding."""
     import random
 
-    if not participant.is_host:
-        return False, "Only the room owner can launch the Accelerated Round."
+    if not is_auction_controller(room, participant):
+        return False, "Only the Auctioneer or Host can launch the Accelerated Round."
     if not room.accelerated_active:
         return False, "Accelerated mode is not active."
 
@@ -1013,8 +1056,8 @@ def launch_accelerated_round(db: Session, room: AuctionRoom, participant: Auctio
 
 def end_accelerated_round(db: Session, room: AuctionRoom, participant: AuctionParticipant) -> tuple[bool, str]:
     """End accelerated mode and restore the normal auction queue without losing state."""
-    if not participant.is_host:
-        return False, "Only the room owner can end the Accelerated Round."
+    if not is_auction_controller(room, participant):
+        return False, "Only the Auctioneer or Host can end the Accelerated Round."
     if not room.accelerated_active:
         return False, "Accelerated mode is not active."
 
@@ -1409,16 +1452,19 @@ def serialize_room_state(db: Session, room: AuctionRoom) -> dict:
             "enable_retentions": room.enable_retentions,
             "enable_rtm": room.enable_rtm,
             "purse_mode": room.purse_mode,
+            "pre_auction_mode": getattr(room, "pre_auction_mode", "authentic_historical"),
             "effective_min_squad": room.effective_min_squad,
             "effective_max_squad": room.effective_max_squad,
             "weights": room.weights_json,
         },
         "host_participant_id": room.host_participant_id,
+        "auctioneer_participant_id": next((p.id for p in participants if p.role == "auctioneer"), None),
         "participants": [
             {
                 "id": p.id,
                 "display_name": p.display_name,
                 "is_host": p.is_host,
+                "role": getattr(p, "role", "franchise_owner"),
                 "is_ready": p.is_ready,
                 "is_connected": p.is_connected,
                 "auto_skip": bool(p.auto_skip),

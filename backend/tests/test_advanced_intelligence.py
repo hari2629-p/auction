@@ -258,3 +258,22 @@ def test_50_tournament_realities_with_scenario_modes(db_and_client):
     )
     assert sim2["runs"][0]["champion_code"] == sim["runs"][0]["champion_code"]
     assert sim2["runs"][0]["standings"] == sim["runs"][0]["standings"]
+
+    # Section 20: Dynamic Awards & Performance-to-Price Value Index across 3 seeds
+    batters = set()
+    bowlers = set()
+    value_buys = set()
+    for s_key in ("AWARD-SEED-A", "AWARD-SEED-B", "AWARD-SEED-C"):
+        s_run = simulate_tournament(db_session, room, num_simulations=1, seed=s_key, scenario_mode="dynamic")
+        aw = s_run["runs"][0]["awards"]
+        assert aw["status"] == "ok"
+        assert aw["best_batter"] is not None
+        assert aw["best_bowler"] is not None
+        assert aw["best_value_buy"] is not None
+        assert 0.0 < aw["best_value_buy"]["value_index"] <= 100.0
+        assert len(aw["top_5_value_buys"]) >= 1
+        assert all(v["acquisition_type"] in ("auction", "rtm", "ai_auto") for v in aw["top_5_value_buys"])
+        batters.add(aw["best_batter"]["full_name"])
+        bowlers.add(aw["best_bowler"]["full_name"])
+        value_buys.add(aw["best_value_buy"]["full_name"])
+    assert len(batters | bowlers | value_buys) >= 4

@@ -100,6 +100,7 @@ export interface RoomParticipant {
   id: number;
   display_name: string;
   is_host: boolean;
+  role?: "franchise_owner" | "auctioneer" | "spectator";
   is_ready: boolean;
   is_connected: boolean;
   auto_skip?: boolean;
@@ -282,11 +283,13 @@ export interface RoomState {
     enable_retentions: boolean;
     enable_rtm: boolean;
     purse_mode: "historical" | "scaled";
+    pre_auction_mode?: "authentic_historical" | "custom";
     effective_min_squad: number;
     effective_max_squad: number;
     weights: { performance: number; balance: number; depth: number };
   };
   host_participant_id: number;
+  auctioneer_participant_id?: number | null;
   participants: RoomParticipant[];
   teams: RoomTeam[];
   auction: {

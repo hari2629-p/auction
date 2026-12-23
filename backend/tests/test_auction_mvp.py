@@ -275,8 +275,9 @@ def test_ai_bidding_unsold_room_isolation_and_evaluation(db):
 def test_2025_dataset_verified_and_lot_board_api():
     client = TestClient(app)
     s2025 = client.get("/api/seasons/2025").json()
-    assert len(s2025["players"]) >= 31
-    assert all(p["stats_available"] is True for p in s2025["players"])
+    assert len(s2025["players"]) >= 200
+    # Played players have verified Cricsheet stats; bench/unsold players remain stats_available=False (never fabricated)
+    assert sum(1 for p in s2025["players"] if p["stats_available"] is True) >= 180
 
     created = client.post("/api/rooms", json={"season_year": 2025, "host_name": "Host"}).json()
     code = created["room"]["room_code"]

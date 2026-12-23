@@ -11,8 +11,11 @@ from app.data.player_enrichment import (
     sync_global_stats_for_seeded_players,
 )
 from app.data.players_2008 import PLAYERS_2008, RETENTIONS_2008, SOURCE as SOURCE_2008
+from app.data.players_2011 import PLAYERS_2011, RETENTIONS_2011, SOURCE as SOURCE_2011
+from app.data.players_2014 import PLAYERS_2014, RETENTIONS_2014, SOURCE as SOURCE_2014
 from app.data.players_2016 import PLAYERS_2016, RETENTIONS_2016, SOURCE as SOURCE_2016
 from app.data.players_2018 import PLAYERS_2018, RETENTIONS_2018, SOURCE as SOURCE_2018
+from app.data.players_2022 import PLAYERS_2022, RETENTIONS_2022, SOURCE as SOURCE_2022
 from app.data.players_2025 import PLAYERS_2025, RETENTIONS_2025, SOURCE as SOURCE_2025
 from app.data.seasons_catalog import SEASONS_CATALOG, TEAMS_CATALOG
 from app.db.database import Base, engine
@@ -31,8 +34,11 @@ from app.services.player_identity import consolidate_duplicate_players, resolve_
 
 SEASON_DATASETS = {
     2008: (PLAYERS_2008, RETENTIONS_2008, SOURCE_2008),
+    2011: (PLAYERS_2011, RETENTIONS_2011, SOURCE_2011),
+    2014: (PLAYERS_2014, RETENTIONS_2014, SOURCE_2014),
     2016: (PLAYERS_2016, RETENTIONS_2016, SOURCE_2016),
     2018: (PLAYERS_2018, RETENTIONS_2018, SOURCE_2018),
+    2022: (PLAYERS_2022, RETENTIONS_2022, SOURCE_2022),
     2025: (PLAYERS_2025, RETENTIONS_2025, SOURCE_2025),
 }
 
@@ -72,6 +78,8 @@ def init_db() -> None:
                     conn.exec_driver_sql("ALTER TABLE auction_rooms ADD COLUMN blind_lot_order BOOLEAN NOT NULL DEFAULT 0")
                 if "rtm_analytics_json" not in room_cols:
                     conn.exec_driver_sql("ALTER TABLE auction_rooms ADD COLUMN rtm_analytics_json JSON NOT NULL DEFAULT '[]'")
+                if "pre_auction_mode" not in room_cols:
+                    conn.exec_driver_sql("ALTER TABLE auction_rooms ADD COLUMN pre_auction_mode VARCHAR(32) NOT NULL DEFAULT 'authentic_historical'")
             sp_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(season_players)").fetchall()]
             if sp_cols:
                 if "eligible_roles_json" not in sp_cols:
@@ -85,11 +93,21 @@ def init_db() -> None:
                 if "source_ids_json" not in player_cols:
                     conn.exec_driver_sql("ALTER TABLE players ADD COLUMN source_ids_json JSON NOT NULL DEFAULT '{}'")
             team_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(auction_teams)").fetchall()]
-            if team_cols and "submitted_xi_json" not in team_cols:
-                conn.exec_driver_sql("ALTER TABLE auction_teams ADD COLUMN submitted_xi_json JSON NOT NULL DEFAULT '{}'")
+            if team_cols:
+                if "submitted_xi_json" not in team_cols:
+                    conn.exec_driver_sql("ALTER TABLE auction_teams ADD COLUMN submitted_xi_json JSON NOT NULL DEFAULT '{}'")
+                if "custom_retentions_json" not in team_cols:
+                    conn.exec_driver_sql("ALTER TABLE auction_teams ADD COLUMN custom_retentions_json JSON NOT NULL DEFAULT '[]'")
+                if "rtm_shortlist_json" not in team_cols:
+                    conn.exec_driver_sql("ALTER TABLE auction_teams ADD COLUMN rtm_shortlist_json JSON NOT NULL DEFAULT '[]'")
+                if "pre_auction_confirmed" not in team_cols:
+                    conn.exec_driver_sql("ALTER TABLE auction_teams ADD COLUMN pre_auction_confirmed BOOLEAN NOT NULL DEFAULT 0")
             part_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(auction_participants)").fetchall()]
-            if part_cols and "auto_skip" not in part_cols:
-                conn.exec_driver_sql("ALTER TABLE auction_participants ADD COLUMN auto_skip BOOLEAN NOT NULL DEFAULT 0")
+            if part_cols:
+                if "auto_skip" not in part_cols:
+                    conn.exec_driver_sql("ALTER TABLE auction_participants ADD COLUMN auto_skip BOOLEAN NOT NULL DEFAULT 0")
+                if "role" not in part_cols:
+                    conn.exec_driver_sql("ALTER TABLE auction_participants ADD COLUMN role VARCHAR(24) NOT NULL DEFAULT 'franchise_owner'")
             pur_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(auction_purchases)").fetchall()]
             if pur_cols:
                 if "highest_bidding_team_id" not in pur_cols:
@@ -108,6 +126,11 @@ def init_db() -> None:
             conn.exec_driver_sql("ALTER TABLE IF EXISTS season_players ADD COLUMN IF NOT EXISTS eligible_roles_json JSON NOT NULL DEFAULT '[]'")
             conn.exec_driver_sql("ALTER TABLE IF EXISTS season_players ADD COLUMN IF NOT EXISTS role_confidence VARCHAR(24) NOT NULL DEFAULT 'verified'")
             conn.exec_driver_sql("ALTER TABLE IF EXISTS player_global_stats ALTER COLUMN source_org TYPE VARCHAR(300)")
+            conn.exec_driver_sql("ALTER TABLE IF EXISTS auction_rooms ADD COLUMN IF NOT EXISTS pre_auction_mode VARCHAR(32) NOT NULL DEFAULT 'authentic_historical'")
+            conn.exec_driver_sql("ALTER TABLE IF EXISTS auction_participants ADD COLUMN IF NOT EXISTS role VARCHAR(24) NOT NULL DEFAULT 'franchise_owner'")
+            conn.exec_driver_sql("ALTER TABLE IF EXISTS auction_teams ADD COLUMN IF NOT EXISTS custom_retentions_json JSON NOT NULL DEFAULT '[]'")
+            conn.exec_driver_sql("ALTER TABLE IF EXISTS auction_teams ADD COLUMN IF NOT EXISTS rtm_shortlist_json JSON NOT NULL DEFAULT '[]'")
+            conn.exec_driver_sql("ALTER TABLE IF EXISTS auction_teams ADD COLUMN IF NOT EXISTS pre_auction_confirmed BOOLEAN NOT NULL DEFAULT FALSE")
 
 
 def seed_all(db: Session) -> None:
