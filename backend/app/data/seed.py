@@ -107,6 +107,7 @@ def init_db() -> None:
             conn.exec_driver_sql("ALTER TABLE IF EXISTS auction_rooms ADD COLUMN IF NOT EXISTS rtm_analytics_json JSON NOT NULL DEFAULT '[]'")
             conn.exec_driver_sql("ALTER TABLE IF EXISTS season_players ADD COLUMN IF NOT EXISTS eligible_roles_json JSON NOT NULL DEFAULT '[]'")
             conn.exec_driver_sql("ALTER TABLE IF EXISTS season_players ADD COLUMN IF NOT EXISTS role_confidence VARCHAR(24) NOT NULL DEFAULT 'verified'")
+            conn.exec_driver_sql("ALTER TABLE IF EXISTS player_global_stats ALTER COLUMN source_org TYPE VARCHAR(300)")
 
 
 def seed_all(db: Session) -> None:

@@ -469,7 +469,7 @@ class PlayerGlobalStat(Base):
     catches: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     stumpings: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     awards_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
-    source_org: Mapped[str] = mapped_column(String(60), nullable=False)  # ICC, BCCI, ECB, Cricket Australia, CSA, PCB, SLC, BCB, NZC, CWI, Cricsheet, ESPNcricinfo
+    source_org: Mapped[str] = mapped_column(String(300), nullable=False)  # ICC, BCCI, ECB, Cricket Australia, CSA, PCB, SLC, BCB, NZC, CWI, Cricsheet, ESPNcricinfo
     source_url: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
     last_updated: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     verification_status: Mapped[str] = mapped_column(String(32), default="verified", nullable=False)  # verified, provisional, discrepancy_flagged
