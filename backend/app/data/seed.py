@@ -92,6 +92,10 @@ def init_db() -> None:
                     conn.exec_driver_sql("ALTER TABLE players ADD COLUMN date_of_birth VARCHAR(24)")
                 if "source_ids_json" not in player_cols:
                     conn.exec_driver_sql("ALTER TABLE players ADD COLUMN source_ids_json JSON NOT NULL DEFAULT '{}'")
+                if "enrichment_status" not in player_cols:
+                    conn.exec_driver_sql("ALTER TABLE players ADD COLUMN enrichment_status VARCHAR(32) NOT NULL DEFAULT 'partially_available'")
+                if "last_enriched_at" not in player_cols:
+                    conn.exec_driver_sql("ALTER TABLE players ADD COLUMN last_enriched_at DATETIME")
             team_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(auction_teams)").fetchall()]
             if team_cols:
                 if "submitted_xi_json" not in team_cols:
@@ -131,6 +135,8 @@ def init_db() -> None:
             conn.exec_driver_sql("ALTER TABLE IF EXISTS auction_teams ADD COLUMN IF NOT EXISTS custom_retentions_json JSON NOT NULL DEFAULT '[]'")
             conn.exec_driver_sql("ALTER TABLE IF EXISTS auction_teams ADD COLUMN IF NOT EXISTS rtm_shortlist_json JSON NOT NULL DEFAULT '[]'")
             conn.exec_driver_sql("ALTER TABLE IF EXISTS auction_teams ADD COLUMN IF NOT EXISTS pre_auction_confirmed BOOLEAN NOT NULL DEFAULT FALSE")
+            conn.exec_driver_sql("ALTER TABLE IF EXISTS players ADD COLUMN IF NOT EXISTS enrichment_status VARCHAR(32) NOT NULL DEFAULT 'partially_available'")
+            conn.exec_driver_sql("ALTER TABLE IF EXISTS players ADD COLUMN IF NOT EXISTS last_enriched_at TIMESTAMPTZ")
 
 
 def seed_all(db: Session) -> None:

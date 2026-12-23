@@ -1,12 +1,28 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
 from app.db.models import PlayerStat, Retention, Season, SeasonPlayer
+from app.services.player_enrichment_service import (
+    get_data_quality_report,
+    resolve_stat_conflict,
+    run_enrichment_job,
+)
 
 router = APIRouter(prefix="/api/seasons", tags=["seasons"])
+
+
+class EnrichTriggerRequest(BaseModel):
+    scope: str = "all"
+    target_key: str | None = None
+    max_wiki_fetches: int = 30
+
+
+class ConflictResolveRequest(BaseModel):
+    action: str = "approve"
 
 
 @router.get("")
@@ -82,6 +98,29 @@ def seasons_coverage(db: Session = Depends(get_db)):
             }
         )
     return out
+
+
+@router.get("/data-quality")
+def api_get_data_quality(db: Session = Depends(get_db)):
+    return get_data_quality_report(db)
+
+
+@router.post("/data-quality/enrich")
+def api_run_enrichment(body: EnrichTriggerRequest, db: Session = Depends(get_db)):
+    return run_enrichment_job(
+        db,
+        scope=body.scope,
+        target_key=body.target_key,
+        max_wiki_fetches=max(1, min(150, body.max_wiki_fetches)),
+    )
+
+
+@router.post("/data-quality/conflicts/{stat_id}/resolve")
+def api_resolve_conflict(stat_id: int, body: ConflictResolveRequest, db: Session = Depends(get_db)):
+    ok, msg = resolve_stat_conflict(db, stat_id, body.action)
+    if not ok:
+        raise HTTPException(status_code=404, detail=msg)
+    return {"message": msg, "report": get_data_quality_report(db)}
 
 
 @router.get("/{year}")
@@ -265,6 +304,9 @@ def get_player_global_profile(player_id: int, db: Session = Depends(get_db)):
             "sub_role": pl.sub_role,
             "batting_style": pl.batting_style,
             "bowling_style": pl.bowling_style,
+            "date_of_birth": pl.date_of_birth,
+            "enrichment_status": getattr(pl, "enrichment_status", "partially_available"),
+            "source_ids": pl.source_ids_json or {},
             "photo_url": pl.photo_url,
             "aliases": [a.alias_name for a in pl.aliases],
         },

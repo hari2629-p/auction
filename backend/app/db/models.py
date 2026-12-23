@@ -96,6 +96,8 @@ class Player(Base):
     photo_url: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
     date_of_birth: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
     source_ids_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    enrichment_status: Mapped[str] = mapped_column(String(32), default="partially_available", nullable=False)  # verified, cross_checked, partially_available, estimated, unavailable, pending_verification
+    last_enriched_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     aliases: Mapped[list["PlayerAlias"]] = relationship("PlayerAlias", back_populates="player", cascade="all, delete-orphan")
 
@@ -481,3 +483,37 @@ class PlayerGlobalStat(Base):
     discrepancy_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     player: Mapped["Player"] = relationship("Player")
+
+
+# 17. enrichment_sources
+class EnrichmentSource(Base):
+    __tablename__ = "enrichment_sources"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
+    source_type: Mapped[str] = mapped_column(String(32), nullable=False)  # dataset, api, web
+    supported_competitions_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    available_fields_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    retrieval_method: Mapped[str] = mapped_column(String(120), nullable=False)
+    last_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    reliability_score: Mapped[float] = mapped_column(Float, default=0.9, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="active", nullable=False)  # active, degraded, disabled
+
+
+# 18. enrichment_jobs
+class EnrichmentJob(Base):
+    __tablename__ = "enrichment_jobs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scope: Mapped[str] = mapped_column(String(24), nullable=False)  # all, season, player
+    target_key: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="running", nullable=False)  # running, completed, failed
+    total_scanned: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    players_enriched: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    fields_recovered: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    stats_added: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    conflicts_flagged: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    summary_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

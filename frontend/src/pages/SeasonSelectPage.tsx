@@ -16,6 +16,13 @@ export const SeasonSelectPage: React.FC<SeasonSelectPageProps> = ({ onCreateRoom
   const [detailLoading, setDetailLoading] = useState(false);
   const [coverage, setCoverage] = useState<Array<any>>([]);
   const [showCoverage, setShowCoverage] = useState(false);
+  const [showQuality, setShowQuality] = useState(false);
+  const [quality, setQuality] = useState<any | null>(null);
+  const [enrichBusy, setEnrichBusy] = useState(false);
+
+  const loadQuality = () => {
+    api.getDataQuality().then(setQuality).catch(() => {});
+  };
 
   useEffect(() => {
     api
@@ -67,8 +74,110 @@ export const SeasonSelectPage: React.FC<SeasonSelectPageProps> = ({ onCreateRoom
           >
             <Database className="w-3.5 h-3.5 text-amber-400" /> {showCoverage ? "Hide" : "Data Coverage"}
           </button>
+          <button
+            onClick={() => {
+              const next = !showQuality;
+              setShowQuality(next);
+              if (next && !quality) loadQuality();
+            }}
+            className="secondary-btn text-xs px-3 py-1.5 flex items-center gap-1 border-sky-500/40 text-sky-300"
+          >
+            <Shield className="w-3.5 h-3.5" /> {showQuality ? "Hide Quality" : "Admin Data Quality"}
+          </button>
         </div>
       </div>
+
+      {showQuality && quality && (
+        <div className="broadcast-panel p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold uppercase tracking-widest text-sky-300">
+                Admin Data Quality &amp; Automated Player Enrichment Dashboard
+              </div>
+              <p className="text-[11px] text-slate-400">
+                Completeness: <strong className="text-amber-300">{quality.completeness_pct}%</strong> · Awaiting Verification:{" "}
+                <strong className="text-rose-300">{quality.awaiting_verification}</strong>
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                disabled={enrichBusy}
+                onClick={async () => {
+                  setEnrichBusy(true);
+                  try {
+                    const rep = await api.runEnrichment("season", String(selectedYear), 25);
+                    setQuality(rep);
+                  } finally {
+                    setEnrichBusy(false);
+                  }
+                }}
+                className="secondary-btn text-xs px-3 py-1.5"
+              >
+                {enrichBusy ? "Enriching…" : `Enrich IPL ${selectedYear}`}
+              </button>
+              <button
+                disabled={enrichBusy}
+                onClick={async () => {
+                  setEnrichBusy(true);
+                  try {
+                    const rep = await api.runEnrichment("all", undefined, 30);
+                    setQuality(rep);
+                  } finally {
+                    setEnrichBusy(false);
+                  }
+                }}
+                className="gold-btn text-xs px-3 py-1.5"
+              >
+                {enrichBusy ? "Running…" : "Enrich All Incomplete"}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+            {[
+              ["Total Players", quality.total_players, "text-white"],
+              ["Fully Enriched", quality.fully_enriched, "text-emerald-300"],
+              ["Partially Enriched", quality.partially_enriched, "text-amber-300"],
+              ["Missing Batting Style", quality.missing_by_field?.batting_style ?? 0, "text-rose-300"],
+              ["Missing Intl Stats", quality.missing_by_field?.international_stats ?? 0, "text-slate-300"],
+            ].map(([lbl, val, cls]) => (
+              <div key={String(lbl)} className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
+                <div className="text-[10px] uppercase text-slate-400">{lbl}</div>
+                <div className={`text-sm font-bold mt-0.5 ${cls}`}>{val}</div>
+              </div>
+            ))}
+          </div>
+
+          {quality.conflicts && quality.conflicts.length > 0 && (
+            <div className="space-y-1.5 pt-2 border-t border-slate-800">
+              <div className="text-[11px] font-semibold uppercase text-amber-400">
+                Conflicting Source Records ({quality.conflicts.length})
+              </div>
+              {quality.conflicts.map((c: any) => (
+                <div key={c.stat_id} className="flex flex-wrap items-center justify-between gap-2 rounded bg-slate-900/80 px-3 py-2 text-xs">
+                  <div className="text-slate-200">
+                    <strong>{c.player_name}</strong> ({c.competition}): {c.discrepancy_note}
+                  </div>
+                  <div className="flex gap-1.5">
+                    <button
+                      onClick={() => api.resolveStatConflict(c.stat_id, "approve").then((r) => setQuality(r.report))}
+                      className="rounded bg-emerald-500/20 px-2 py-0.5 text-[11px] text-emerald-300"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      onClick={() => api.resolveStatConflict(c.stat_id, "reject").then((r) => setQuality(r.report))}
+                      className="rounded bg-rose-500/20 px-2 py-0.5 text-[11px] text-rose-300"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {showCoverage && coverage.length > 0 && (
         <div className="broadcast-panel p-5 space-y-3">

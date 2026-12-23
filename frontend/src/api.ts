@@ -43,8 +43,20 @@ export const api = {
     unsold_count: number;
     replacement_count: number;
     season_stats_count: number;
+    duplicate_identities?: number;
     completeness_pct: number;
   }>>(`${api_base}/api/seasons/coverage`),
+  getDataQuality: () => req<any>(`${api_base}/api/seasons/data-quality`),
+  runEnrichment: (scope: "all" | "season" | "player", target_key?: string, max_wiki_fetches = 30) =>
+    req<any>(`${api_base}/api/seasons/data-quality/enrich`, {
+      method: "POST",
+      body: JSON.stringify({ scope, target_key, max_wiki_fetches }),
+    }),
+  resolveStatConflict: (statId: number, action: "approve" | "reject") =>
+    req<any>(`${api_base}/api/seasons/data-quality/conflicts/${statId}/resolve`, {
+      method: "POST",
+      body: JSON.stringify({ action }),
+    }),
   getSeasonDetail: (year: number) => req<SeasonDetail>(`${api_base}/api/seasons/${year}`),
   getRooms: () => req<RoomSummary[]>(`${api_base}/api/rooms`),
   createRoom: (payload: {
