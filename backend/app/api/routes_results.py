@@ -129,7 +129,14 @@ def api_simulate_tournament(code: str, body: SimulateTournamentRequest, db: Sess
     room = db.query(AuctionRoom).filter(AuctionRoom.room_code == code.strip().upper()).first()
     if not room:
         raise HTTPException(status_code=404, detail=f"Room '{code}' not found.")
-    return simulate_tournament(db, room, num_simulations=body.num_simulations, seed=body.seed, lock_lineups=True)
+    return simulate_tournament(
+        db,
+        room,
+        num_simulations=body.num_simulations,
+        seed=body.seed,
+        lock_lineups=True,
+        scenario_mode=body.scenario_mode,
+    )
 
 
 @router.get("/history")

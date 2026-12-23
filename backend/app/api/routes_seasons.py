@@ -194,3 +194,75 @@ def get_season_detail(year: int, db: Session = Depends(get_db)):
         "retentions": retentions,
         "players": players,
     }
+
+
+@router.get("/players/{player_id}/profile")
+def get_player_global_profile(player_id: int, db: Session = Depends(get_db)):
+    """Return canonical player profile with aliases and source-attributed global cricket statistics."""
+    from app.db.models import Player, PlayerGlobalStat
+
+    pl = db.query(Player).filter(Player.id == player_id).first()
+    if not pl:
+        raise HTTPException(status_code=404, detail=f"Player {player_id} not found.")
+
+    rows = db.query(PlayerGlobalStat).filter(PlayerGlobalStat.player_id == pl.id).all()
+    grouped: dict[str, list[dict]] = {
+        "ipl_career": [],
+        "ipl_season": [],
+        "t20i": [],
+        "odi": [],
+        "test": [],
+        "domestic_t20": [],
+        "domestic_other": [],
+    }
+    for r in rows:
+        bucket = grouped.setdefault(r.format, [])
+        bucket.append(
+            {
+                "id": r.id,
+                "format": r.format,
+                "competition": r.competition,
+                "season_range": r.season_range,
+                "matches": r.matches,
+                "innings": r.innings,
+                "runs": r.runs,
+                "batting_average": r.batting_average,
+                "strike_rate": r.strike_rate,
+                "highest_score": r.highest_score,
+                "hundreds": r.hundreds,
+                "fifties": r.fifties,
+                "fours": r.fours,
+                "sixes": r.sixes,
+                "overs": r.overs,
+                "wickets": r.wickets,
+                "economy": r.economy,
+                "bowling_average": r.bowling_average,
+                "bowling_strike_rate": r.bowling_strike_rate,
+                "best_bowling": r.best_bowling,
+                "catches": r.catches,
+                "stumpings": r.stumpings,
+                "awards": r.awards_json or [],
+                "source_org": r.source_org,
+                "source_url": r.source_url,
+                "last_updated": r.last_updated,
+                "verification_status": r.verification_status,
+                "discrepancy_note": r.discrepancy_note,
+            }
+        )
+
+    return {
+        "player": {
+            "id": pl.id,
+            "slug": pl.slug,
+            "full_name": pl.full_name,
+            "nationality": pl.nationality,
+            "is_overseas": pl.is_overseas,
+            "primary_role": pl.primary_role,
+            "sub_role": pl.sub_role,
+            "batting_style": pl.batting_style,
+            "bowling_style": pl.bowling_style,
+            "photo_url": pl.photo_url,
+            "aliases": [a.alias_name for a in pl.aliases],
+        },
+        "stats_by_format": grouped,
+    }

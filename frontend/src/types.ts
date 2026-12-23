@@ -169,6 +169,23 @@ export interface RoomTeam {
     remaining_overseas_slots: number;
     acquired_by_role: Record<string, number>;
     unfilled_roles: Array<{ key: string; label: string; have: number; needed: number }>;
+    role_tracker?: Array<{
+      key: string;
+      category: string;
+      label: string;
+      available: number;
+      required: number;
+      remaining: number;
+      status: "satisfied" | "low_depth" | "missing";
+    }>;
+    xi_role_allocation?: Record<string, number>;
+    flexible_players?: Array<{
+      season_player_id: number;
+      full_name: string;
+      primary_role: string;
+      covers_roles: string[];
+    }>;
+    can_construct_valid_xi?: boolean;
   };
   purchases: SquadPurchase[];
 }
@@ -317,12 +334,138 @@ export interface RoomState {
     }>;
     upcoming_lots?: Array<{
       season_player_id: number;
+      player_id?: number;
       full_name: string;
+      photo_url?: string | null;
       primary_role: "BAT" | "BOWL" | "AR" | "WK";
+      nationality?: string;
       is_overseas: boolean;
       base_price: number;
+      lot_set?: string;
       rtm_eligible: boolean;
       previous_team_code: string | null;
+      career_ability_rating?: number | null;
+      data_confidence?: string;
+      source_name?: string | null;
+      auction_status?: string;
+      role_labels?: { primary: string; positions: string[]; phases: string[] };
+      ipl_season_stats?: {
+        matches?: number | null;
+        runs?: number | null;
+        batting_average?: number | null;
+        strike_rate?: number | null;
+        wickets?: number | null;
+        economy?: number | null;
+        stats_available: boolean;
+      };
+      career_stats?: {
+        ipl_matches?: number | null;
+        ipl_runs?: number | null;
+        ipl_wickets?: number | null;
+        t20i_matches?: number | null;
+        t20i_runs?: number | null;
+        t20i_wickets?: number | null;
+      };
+    }>;
+    upcoming_preview?: {
+      hidden: boolean;
+      reason?: string;
+      remaining_count: number;
+      players: NonNullable<RoomState["auction"]["upcoming_lots"]>;
+    };
+  };
+  rtm_tracker?: Array<{
+    season_player_id: number;
+    player_id: number;
+    player_name: string;
+    primary_role: string;
+    is_overseas: boolean;
+    base_price: number;
+    previous_franchise: string | null;
+    rtm_eligible_franchise: string | null;
+    applicable_rtm_rule: string;
+    current_highest_bid: number | null;
+    highest_bidding_franchise: string | null;
+    rtm_status: string;
+    final_acquisition_franchise: string | null;
+    can_afford: boolean;
+    ineligible_reason: string | null;
+  }>;
+  rtm_analytics?: {
+    total_opportunities: number;
+    exercised_count: number;
+    passed_count: number;
+    auto_passed_ineligible_count: number;
+    total_rtm_value: number;
+    decisions: Array<{
+      player_name: string;
+      team_code: string;
+      reason: string;
+      decision: string;
+      estimated_value?: number;
+      bid_amount?: number;
+    }>;
+  };
+  demand_analytics?: {
+    total_franchises: number;
+    remaining_eligible_players: number;
+    roles: Array<{
+      key: string;
+      label: string;
+      category: string;
+      teams_needing: number;
+      teams_filled: number;
+      total_teams: number;
+      demand_pct: number;
+      available_players: number;
+      demand_supply_ratio: number;
+      supply_status: string;
+      shortage_warning: boolean;
+      needing_team_codes: string[];
+    }>;
+    franchise_demands: Array<{
+      auction_team_id: number;
+      code: string;
+      name: string;
+      is_ai: boolean;
+      squad_size: number;
+      players_required: number;
+      remaining_purse: number;
+      minimum_reserve: number;
+      safe_bidding_budget: number;
+      remaining_overseas_slots: number;
+      mandatory_needs: string[];
+      tactical_needs: string[];
+    }>;
+    insights: string[];
+  };
+  predictions?: {
+    predictions: Array<{
+      id: number;
+      participant_id: number;
+      participant_name: string;
+      season_player_id: number;
+      player_name: string;
+      predicted_price: number | null;
+      predicted_team_id: number | null;
+      predicted_team_code: string | null;
+      predicted_outcome: "sold" | "unsold";
+      predicted_rtm: boolean;
+      is_locked: boolean;
+      is_resolved: boolean;
+      actual_price: number | null;
+      actual_outcome: string;
+      price_diff: number | null;
+      accuracy_score: number | null;
+      points_earned: number;
+    }>;
+    leaderboard: Array<{
+      participant_id: number;
+      display_name: string;
+      total_points: number;
+      predictions_count: number;
+      avg_accuracy: number;
+      exact_outcomes: number;
     }>;
   };
   events: Array<{
@@ -682,6 +825,7 @@ export interface TournamentSimulationPayload {
   is_simulated: boolean;
   disclaimer: string;
   seed: string;
+  scenario_mode?: string;
   simulations_count: number;
   season_year: number;
   projected_champion: string | null;
@@ -701,9 +845,12 @@ export interface TournamentSimulationPayload {
   playoffs: Array<any>;
   sample_league_scorecards: Array<any>;
   featured_awards?: Record<string, any>;
+  featured_headlines?: string[];
+  featured_scenario_events?: Array<{ kind: string; team_code: string; player?: string; duration?: number; message: string }>;
   runs?: Array<{
     run_id: number;
     seed: string;
+    scenario_mode?: string;
     champion_code: string | null;
     runner_up_code: string | null;
     standings: Array<any>;
@@ -711,6 +858,8 @@ export interface TournamentSimulationPayload {
     sample_league_scorecards: Array<any>;
     awards: Record<string, any>;
     team_narratives: Record<string, string>;
+    headlines?: string[];
+    scenario_events?: Array<{ kind: string; team_code: string; player?: string; duration?: number; message: string }>;
     player_performances: Array<any>;
   }>;
   probabilities: Array<{

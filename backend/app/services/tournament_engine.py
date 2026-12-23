@@ -36,6 +36,12 @@ PERSONALITY_TO_LINEUP_STRATEGY = {
     "balanced": "all_rounder_balance",
 }
 
+SCENARIO_MODES = {
+    "realistic": {"injury_prob": 0.035, "form_volatility": 0.05, "event_prob": 0.14},
+    "dynamic": {"injury_prob": 0.065, "form_volatility": 0.10, "event_prob": 0.24},
+    "chaotic": {"injury_prob": 0.11, "form_volatility": 0.16, "event_prob": 0.36},
+}
+
 MATCH_SCENARIOS = [
     ("batting_paradise", "Batting-Friendly Pitch", {"bat": 1.12, "bowl": 0.90}),
     ("spin_friendly", "Spin-Friendly Track", {"spin_bonus": 10.0, "bat": 0.95, "bowl": 1.05}),
@@ -331,29 +337,34 @@ def get_room_lineups(db: Session, room: AuctionRoom) -> dict:
 def _initialize_tournament_player_states(
     team_entries: list[dict],
     rng: random.Random,
+    scenario_mode: str = "dynamic",
 ) -> dict[int, dict]:
-    """Create per-tournament form, pressure, and breakthrough multipliers (reducing reputation bias)."""
+    """Create per-tournament form, pressure, injury, and breakthrough states (reducing reputation bias)."""
+    cfg = SCENARIO_MODES.get(scenario_mode, SCENARIO_MODES["dynamic"])
+    vol = cfg["form_volatility"]
     states: dict[int, dict] = {}
     for t in team_entries:
-        for p in t["xi"]:
+        for p in t["squad"]:
             sid = p["season_player_id"]
             if sid in states:
                 continue
             is_high_perf = p["perf_score"] >= 72.0
             is_underdog = p["perf_score"] < 62.0
 
-            # Stars can have a slump tournament (~22% chance); underdogs can break out (~20% chance)
             roll = rng.random()
             is_breakout = False
             is_slump = False
-            if is_underdog and roll < 0.20:
-                form_mult = rng.uniform(1.18, 1.38)
+            if is_underdog and roll < (0.14 + vol):
+                form_mult = rng.uniform(1.16, 1.36)
                 is_breakout = True
-            elif is_high_perf and roll < 0.22:
+                form_state = "breakout"
+            elif is_high_perf and roll < (0.16 + vol):
                 form_mult = rng.uniform(0.74, 0.88)
                 is_slump = True
+                form_state = "poor"
             else:
-                form_mult = rng.uniform(0.88, 1.14)
+                form_mult = rng.uniform(0.90, 1.12)
+                form_state = "good" if form_mult >= 1.04 else "average"
 
             states[sid] = {
                 "season_player_id": sid,
@@ -363,6 +374,9 @@ def _initialize_tournament_player_states(
                 "price": p["price"],
                 "acquisition_type": p["acquisition_type"],
                 "form_mult": form_mult,
+                "form_state": form_state,
+                "injured_matches_left": 0,
+                "total_injured_matches": 0,
                 "is_breakout": is_breakout,
                 "is_slump": is_slump,
                 "pressure_factor": rng.uniform(0.92, 1.10),
@@ -370,6 +384,7 @@ def _initialize_tournament_player_states(
                 "runs": 0,
                 "wickets": 0,
                 "mvp_points": 0.0,
+                "match_pts_history": [],
             }
     return states
 
@@ -438,6 +453,49 @@ def _compute_xi_strength(
     }
 
 
+def _resolve_active_xi_with_injuries(
+    team: dict,
+    player_states: dict[int, dict],
+    max_os_in_xi: int = 4,
+) -> tuple[list[dict], list[str]]:
+    """Replace any currently injured XI players with the best fit bench player from the team's own squad."""
+    xi = list(team["xi"])
+    active: list[dict] = []
+    notes: list[str] = []
+    xi_ids = {p["season_player_id"] for p in xi}
+    bench = [
+        p for p in team["squad"]
+        if p["season_player_id"] not in xi_ids
+        and player_states.get(p["season_player_id"], {}).get("injured_matches_left", 0) == 0
+    ]
+
+    os_count = sum(1 for p in xi if p["is_overseas"] and player_states.get(p["season_player_id"], {}).get("injured_matches_left", 0) == 0)
+    for p in xi:
+        st = player_states.get(p["season_player_id"])
+        if st and st.get("injured_matches_left", 0) > 0:
+            # Find suitable replacement from bench respecting overseas limit
+            rep = next(
+                (b for b in sorted(bench, key=lambda x: x["perf_score"], reverse=True)
+                 if b["role"] == p["role"] and (not b["is_overseas"] or os_count < max_os_in_xi)),
+                None,
+            ) or next(
+                (b for b in sorted(bench, key=lambda x: x["perf_score"], reverse=True)
+                 if (not b["is_overseas"] or os_count < max_os_in_xi)),
+                None,
+            )
+            if rep:
+                bench.remove(rep)
+                if rep["is_overseas"]:
+                    os_count += 1
+                active.append(rep)
+                notes.append(f"{p['full_name']} unavailable (injury) -> replaced by {rep['full_name']}")
+            else:
+                active.append(p)
+        else:
+            active.append(p)
+    return active, notes
+
+
 def _simulate_single_match(
     home: dict,
     away: dict,
@@ -445,18 +503,25 @@ def _simulate_single_match(
     player_states: dict[int, dict],
     stage: str = "League",
     include_scorecard: bool = False,
+    team_momentum: Optional[dict[str, float]] = None,
+    scenario_mode: str = "dynamic",
+    max_os_in_xi: int = 4,
 ) -> dict:
-    """Simulate a single T20 match using Playing XIs, dynamic player form, and match scenarios."""
+    """Simulate a single T20 match using Playing XIs, dynamic player form, injuries, and match scenarios."""
     scen_id, scen_label, scen_mod = rng.choice(MATCH_SCENARIOS)
     bat_mult = scen_mod.get("bat", 1.0)
     bowl_mult = scen_mod.get("bowl", 1.0)
+    home_xi, home_inj = _resolve_active_xi_with_injuries(home, player_states, max_os_in_xi)
+    away_xi, away_inj = _resolve_active_xi_with_injuries(away, player_states, max_os_in_xi)
 
-    def calc_innings(batting_team: dict, bowling_team: dict, is_second_innings: bool) -> tuple[int, int]:
-        hs = _compute_xi_strength(batting_team["xi"], batting_team["lineup"], batting_team["squad"], player_states)
-        bs = _compute_xi_strength(bowling_team["xi"], bowling_team["lineup"], bowling_team["squad"], player_states)
+    def calc_innings(batting_team: dict, bat_xi: list[dict], bowling_team: dict, bowl_xi: list[dict], is_second_innings: bool) -> tuple[int, int]:
+        hs = _compute_xi_strength(bat_xi, batting_team["lineup"], batting_team["squad"], player_states)
+        bs = _compute_xi_strength(bowl_xi, bowling_team["lineup"], bowling_team["squad"], player_states)
 
-        bat_val = hs["bat"] * bat_mult
-        bowl_val = bs["bowl"] * bowl_mult
+        mom_b = (team_momentum or {}).get(batting_team["code"], 0.0)
+        mom_w = (team_momentum or {}).get(bowling_team["code"], 0.0)
+        bat_val = hs["bat"] * bat_mult + mom_b
+        bowl_val = bs["bowl"] * bowl_mult + mom_w
 
         if "spin_bonus" in scen_mod:
             bowl_val += bs["spin"] * 3.2
@@ -483,8 +548,8 @@ def _simulate_single_match(
         wkts = int(max(1, min(10, round(expected_wkts))))
         return runs, wkts
 
-    r1, w1 = calc_innings(home, away, is_second_innings=False)
-    r2, w2 = calc_innings(away, home, is_second_innings=True)
+    r1, w1 = calc_innings(home, home_xi, away, away_xi, is_second_innings=False)
+    r2, w2 = calc_innings(away, away_xi, home, home_xi, is_second_innings=True)
     if r1 == r2:
         if rng.random() < 0.5:
             r1 += 1
@@ -495,9 +560,11 @@ def _simulate_single_match(
     loser = away if r1 > r2 else home
     margin = f"{r1 - r2} runs" if r1 > r2 else f"{max(1, 10 - w2)} wickets"
 
-    # Attribute individual player match contributions across both XIs
-    def attribute_team_stats(team: dict, team_runs: int, opp_wkts: int, is_win: bool) -> tuple[dict, dict]:
-        xi = team["xi"]
+    # Attribute individual player match contributions across both XIs & evolve form match-by-match
+    vol = SCENARIO_MODES.get(scenario_mode, SCENARIO_MODES["dynamic"])["form_volatility"]
+
+    def attribute_team_stats(team_xi: list[dict], team_runs: int, opp_wkts: int, is_win: bool) -> tuple[dict, dict]:
+        xi = team_xi
         bat_cands = xi[:7] or xi
         weights_b = [
             max(1.0, p["bat_score"] * player_states[p["season_player_id"]]["form_mult"] * rng.uniform(0.6, 1.5))
@@ -505,12 +572,15 @@ def _simulate_single_match(
         ]
         tot_wb = sum(weights_b) or 1.0
         top_bat_rec = {"name": "N/A", "runs": 0, "balls": 0}
+        match_pts: dict[int, float] = defaultdict(float)
         for p, wb in zip(bat_cands, weights_b):
             st = player_states[p["season_player_id"]]
             st["matches"] += 1
             pruns = int(round((team_runs * 0.85) * (wb / tot_wb)))
             st["runs"] += pruns
-            st["mvp_points"] += pruns * 0.8 + (10.0 if is_win else 0.0)
+            pts = pruns * 0.8 + (10.0 if is_win else 0.0)
+            st["mvp_points"] += pts
+            match_pts[p["season_player_id"]] += pts
             if pruns > top_bat_rec["runs"]:
                 top_bat_rec = {"name": p["full_name"], "runs": pruns, "balls": max(10, int(round(pruns / rng.uniform(1.15, 1.65))))}
 
@@ -528,14 +598,33 @@ def _simulate_single_match(
             pw = min(rem_w, rng.randint(1, 3)) if (rem_w > 0 and idx < 3) else 0
             rem_w -= pw
             st["wickets"] += pw
-            st["mvp_points"] += pw * 18.0 + (8.0 if is_win else 0.0)
+            pts = pw * 18.0 + (8.0 if is_win else 0.0)
+            st["mvp_points"] += pts
+            match_pts[p["season_player_id"]] += pts
             if pw > top_bowl_rec["wickets"] or (pw == top_bowl_rec["wickets"] and idx == 0):
                 top_bowl_rec = {"name": p["full_name"], "wickets": pw, "runs_conceded": rng.randint(18, 38)}
 
+        # Evolve form state based on match performance
+        for p in xi:
+            st = player_states[p["season_player_id"]]
+            mpts = match_pts.get(p["season_player_id"], 0.0)
+            st["match_pts_history"].append(round(mpts, 1))
+            if mpts >= 48.0:
+                st["form_mult"] = min(1.38, st["form_mult"] + vol * 0.5)
+                st["form_state"] = "breakout" if st["is_breakout"] else "excellent"
+            elif mpts >= 28.0:
+                st["form_mult"] = min(1.25, st["form_mult"] + vol * 0.2)
+                st["form_state"] = "good" if st["form_state"] != "breakout" else "breakout"
+            elif mpts < 12.0:
+                st["form_mult"] = max(0.72, st["form_mult"] - vol * 0.35)
+                st["form_state"] = "recovering" if st["form_state"] == "poor" else "poor"
+
         return top_bat_rec, top_bowl_rec
 
-    win_bat, win_bowl = attribute_team_stats(winner, r1 if winner is home else r2, w2 if winner is home else w1, True)
-    attribute_team_stats(loser, r2 if winner is home else r1, w1 if winner is home else w2, False)
+    win_xi = home_xi if winner is home else away_xi
+    lose_xi = away_xi if winner is home else home_xi
+    win_bat, win_bowl = attribute_team_stats(win_xi, r1 if winner is home else r2, w2 if winner is home else w1, True)
+    attribute_team_stats(lose_xi, r2 if winner is home else r1, w1 if winner is home else w2, False)
 
     potm = win_bat["name"] if win_bat["runs"] >= 45 or win_bowl["wickets"] < 2 else win_bowl["name"]
     card = None
@@ -564,6 +653,7 @@ def _simulate_single_match(
         "loser_code": loser["code"],
         "margin": margin,
         "scenario": scen_label,
+        "injury_notes": home_inj + away_inj,
         "scorecard": card,
     }
 
@@ -573,10 +663,16 @@ def _run_full_tournament_once(
     seed_str: str,
     run_id: int = 1,
     capture_scorecards: bool = True,
+    scenario_mode: str = "dynamic",
+    max_os_in_xi: int = 4,
 ) -> dict:
-    """Run one complete IPL league + playoff tournament with dynamic player form & scenarios."""
+    """Run one complete IPL league + playoff tournament with dynamic player form, injuries, & scenarios."""
     rng = random.Random(seed_str)
-    player_states = _initialize_tournament_player_states(team_entries, rng)
+    player_states = _initialize_tournament_player_states(team_entries, rng, scenario_mode=scenario_mode)
+    cfg = SCENARIO_MODES.get(scenario_mode, SCENARIO_MODES["dynamic"])
+    team_momentum: dict[str, float] = {t["code"]: 0.0 for t in team_entries}
+    scenario_events: list[dict] = []
+    headlines: list[str] = []
 
     table = {
         t["code"]: {
@@ -600,6 +696,21 @@ def _run_full_tournament_once(
     for i in range(len(team_entries)):
         for j in range(i + 1, len(team_entries)):
             for home, away in ((team_entries[i], team_entries[j]), (team_entries[j], team_entries[i])):
+                # Tick down active injuries and occasionally trigger a realistic injury event
+                for t_cur in (home, away):
+                    for p in t_cur["xi"]:
+                        st = player_states[p["season_player_id"]]
+                        if st["injured_matches_left"] > 0:
+                            st["injured_matches_left"] -= 1
+                        elif rng.random() < (cfg["injury_prob"] / 11.0):
+                            dur = rng.randint(1, 3)
+                            st["injured_matches_left"] = dur
+                            st["total_injured_matches"] += dur
+                            msg = f"Major setback: {p['full_name']} ({t_cur['code']}) sidelined for {dur} match(es)."
+                            scenario_events.append({"kind": "injury", "team_code": t_cur["code"], "player": p["full_name"], "duration": dur, "message": msg})
+                            if len(headlines) < 10:
+                                headlines.append(msg)
+
                 m = _simulate_single_match(
                     home,
                     away,
@@ -607,7 +718,12 @@ def _run_full_tournament_once(
                     player_states,
                     stage="League",
                     include_scorecard=capture_scorecards,
+                    team_momentum=team_momentum,
+                    scenario_mode=scenario_mode,
+                    max_os_in_xi=max_os_in_xi,
                 )
+                team_momentum[m["winner_code"]] = min(5.0, team_momentum.get(m["winner_code"], 0.0) + 0.8)
+                team_momentum[m["loser_code"]] = max(-5.0, team_momentum.get(m["loser_code"], 0.0) - 0.6)
                 h_row = table[home["code"]]
                 a_row = table[away["code"]]
                 h_row["played"] += 1
@@ -669,6 +785,23 @@ def _run_full_tournament_once(
     best_buy = max(best_buy_cands, key=lambda x: x["mvp_points"] / max(1.0, x["price"] / 100.0), default=mvp)
     slump_cands = [x for x in all_p if x["is_slump"]] or [x for x in all_p if x["price"] >= 300.0]
     underperformer = min(slump_cands, key=lambda x: x["mvp_points"], default=None)
+    consistent_cands = [x for x in all_p if x["matches"] >= 5]
+    most_consistent_player = max(
+        consistent_cands,
+        key=lambda x: (x["mvp_points"] / max(1, x["matches"])) - (
+            (max(x["match_pts_history"]) - min(x["match_pts_history"])) * 0.12 if x["match_pts_history"] else 0.0
+        ),
+        default=mvp,
+    )
+    if breakout_p and len(headlines) < 12:
+        headlines.append(f"Unexpected hero: {breakout_p['full_name']} ({breakout_p['team_code']}) surges to {round(breakout_p['mvp_points'], 1)} MVP pts.")
+    if underperformer and len(headlines) < 12:
+        headlines.append(f"Form slump: {underperformer['full_name']} ({underperformer['team_code']}) struggled for impact.")
+    most_impactful_injury = max(
+        [e for e in scenario_events if e["kind"] == "injury"],
+        key=lambda e: e["duration"],
+        default=None,
+    )
 
     # Data-driven per-franchise explanation
     team_narratives: dict[str, str] = {}
@@ -700,11 +833,14 @@ def _run_full_tournament_once(
         "breakout_player": {"full_name": breakout_p["full_name"], "team_code": breakout_p["team_code"], "points": round(breakout_p["mvp_points"], 1)} if breakout_p else None,
         "best_auction_purchase": {"full_name": best_buy["full_name"], "team_code": best_buy["team_code"], "price": best_buy["price"]} if best_buy else None,
         "biggest_underperformer": {"full_name": underperformer["full_name"], "team_code": underperformer["team_code"], "points": round(underperformer["mvp_points"], 1)} if underperformer else None,
+        "most_consistent_player": {"full_name": most_consistent_player["full_name"], "team_code": most_consistent_player["team_code"], "points": round(most_consistent_player["mvp_points"], 1)} if most_consistent_player else None,
+        "most_impactful_scenario": most_impactful_injury["message"] if most_impactful_injury else "Balanced tournament conditions with no prolonged star injuries.",
     }
 
     return {
         "run_id": run_id,
         "seed": seed_str,
+        "scenario_mode": scenario_mode,
         "standings": standings,
         "champion_code": champion_code,
         "runner_up_code": runner_up_code,
@@ -712,6 +848,8 @@ def _run_full_tournament_once(
         "sample_league_scorecards": scorecards,
         "awards": awards,
         "team_narratives": team_narratives,
+        "headlines": headlines[:10],
+        "scenario_events": scenario_events[:20],
         "player_performances": [
             {
                 "full_name": x["full_name"],
@@ -719,6 +857,7 @@ def _run_full_tournament_once(
                 "runs": x["runs"],
                 "wickets": x["wickets"],
                 "mvp_points": round(x["mvp_points"], 1),
+                "form_state": x["form_state"],
                 "is_breakout": x["is_breakout"],
             }
             for x in sorted(all_p, key=lambda v: v["mvp_points"], reverse=True)[:15]
@@ -732,8 +871,12 @@ def simulate_tournament(
     num_simulations: int = 25,
     seed: Optional[str] = None,
     lock_lineups: bool = True,
+    scenario_mode: str = "dynamic",
 ) -> dict:
     """Lock/fallback lineups and run 1..50 reproducible Alternate Tournament Realities."""
+    if scenario_mode not in SCENARIO_MODES:
+        scenario_mode = "dynamic"
+    rule: AuctionRule = room.season.rules
     teams = sorted(db.query(AuctionTeam).filter(AuctionTeam.room_id == room.id).all(), key=lambda t: t.id)
     team_entries: list[dict] = []
 
@@ -809,7 +952,14 @@ def simulate_tournament(
 
     for sim_idx in range(runs):
         run_seed = f"{base_seed}:run:{sim_idx + 1}"
-        sim_res = _run_full_tournament_once(team_entries, run_seed, run_id=sim_idx + 1, capture_scorecards=True)
+        sim_res = _run_full_tournament_once(
+            team_entries,
+            run_seed,
+            run_id=sim_idx + 1,
+            capture_scorecards=True,
+            scenario_mode=scenario_mode,
+            max_os_in_xi=rule.max_overseas_in_xi,
+        )
         sim_runs.append(sim_res)
 
         if sim_res["champion_code"] in agg:
@@ -910,6 +1060,7 @@ def simulate_tournament(
         "is_simulated": True,
         "disclaimer": "All tournament standings, match scorecards, and win probabilities are SIMULATED projections based on submitted Playing XIs and dynamic form — not actual historical IPL results.",
         "seed": base_seed,
+        "scenario_mode": scenario_mode,
         "simulations_count": runs,
         "season_year": room.season.year,
         "projected_champion": featured["champion_code"],
@@ -918,6 +1069,8 @@ def simulate_tournament(
         "playoffs": featured["playoffs"],
         "sample_league_scorecards": featured["sample_league_scorecards"],
         "featured_awards": featured["awards"],
+        "featured_headlines": featured.get("headlines", []),
+        "featured_scenario_events": featured.get("scenario_events", []),
         "runs": sim_runs,
         "probabilities": mc_summary,
         "player_realities": player_realities,

@@ -18,12 +18,14 @@ from sqlalchemy.orm import Session
 
 from app.db.models import AuctionRoom, AuctionRule, AuctionTeam, SeasonPlayer
 from app.services.rule_engine import (
+    format_money,
     get_min_player_base_price,
     get_next_valid_bid,
     get_team_squad_counts,
     min_reserve_needed,
     validate_bid,
 )
+from app.services.squad_analysis import analyze_team_squad_and_budget, player_matches_role
 
 AI_PERSONALITIES = [
     "balanced",
@@ -218,6 +220,79 @@ def pick_ai_bidder(
     return chosen, next_bid
 
 
+def evaluate_ai_rtm_decision(
+    db: Session,
+    room: AuctionRoom,
+    rule: AuctionRule,
+    team: AuctionTeam,
+    sp: SeasonPlayer,
+    current_bid: float,
+) -> tuple[bool, str, dict]:
+    """Strategic AI RTM evaluator considering role gaps, reserve, overseas cap, personality, and value."""
+    if not (team.is_ai or team.is_disconnected_ai_takeover):
+        return False, "Human-controlled franchise.", {"decision": "skipped_human"}
+
+    counts = get_team_squad_counts(db, room.id, team.id)
+    if team.rtm_cards_remaining <= 0:
+        return False, "RTM unavailable: No RTM cards remaining.", {"decision": "auto_passed_ineligible"}
+    if counts["total"] >= room.effective_max_squad:
+        return False, "RTM unavailable: Squad has reached maximum size.", {"decision": "auto_passed_ineligible"}
+    if sp.player.is_overseas and counts["overseas"] >= rule.max_overseas_in_squad:
+        return False, "RTM unavailable: Overseas squad limit reached.", {"decision": "auto_passed_ineligible"}
+    if team.remaining_purse < current_bid:
+        return False, "RTM unavailable: Insufficient purse to match the bid.", {"decision": "auto_passed_insufficient_purse"}
+
+    analysis = analyze_team_squad_and_budget(db, room, team)
+    safe_next = analysis["safe_next_bid_budget"]
+    if current_bid > safe_next + 1e-6 and analysis["players_required"] > 1:
+        return (
+            False,
+            f"RTM passed: Matching {format_money(current_bid, rule.currency)} would compromise mandatory reserve for remaining squad slots.",
+            {"decision": "passed", "current_bid": current_bid, "safe_next_bid_budget": safe_next},
+        )
+
+    max_val = compute_ai_valuation(db, room, rule, team, sp)
+    unfilled_keys = [r["key"] for r in analysis["unfilled_roles"]]
+    matched_gaps = [r["label"] for r in analysis["unfilled_roles"] if player_matches_role(sp, r["key"])]
+
+    # Personality-specific RTM threshold
+    pers = team.ai_personality or "balanced"
+    pers_mult = {
+        "aggressive": 1.12,
+        "star_collector": 1.10 if (sp.expected_value_hint or 0) >= 600 else 0.96,
+        "economical": 0.92,
+        "bowling_specialist": 1.12 if sp.player.primary_role in ("BOWL", "AR") else 0.92,
+        "batting_specialist": 1.12 if sp.player.primary_role in ("BAT", "WK") else 0.92,
+        "balanced": 1.04,
+    }.get(pers, 1.04)
+
+    gap_bonus = 1.12 if matched_gaps else 0.88
+    effective_ceiling = round(max_val * pers_mult * gap_bonus, 2)
+
+    if current_bid <= effective_ceiling + 1e-6:
+        gap_txt = f"fills critical {', '.join(matched_gaps[:2])} gap(s)" if matched_gaps else "adds proven squad depth"
+        reason = f"RTM exercised: {sp.player.full_name} {gap_txt} and {format_money(current_bid, rule.currency)} is within strategic value ({format_money(effective_ceiling, rule.currency)})."
+        return True, reason, {
+            "decision": "exercised",
+            "estimated_value": effective_ceiling,
+            "bid_amount": current_bid,
+            "matched_gaps": matched_gaps,
+            "personality": pers,
+        }
+
+    if not matched_gaps and unfilled_keys:
+        reason = f"RTM passed: Franchise already has sufficient {sp.player.primary_role} depth and prefers reserving purse for {', '.join(unfilled_keys[:2])}."
+    else:
+        reason = f"RTM passed: Current bid ({format_money(current_bid, rule.currency)}) exceeds strategic valuation ({format_money(effective_ceiling, rule.currency)})."
+    return False, reason, {
+        "decision": "passed",
+        "estimated_value": effective_ceiling,
+        "bid_amount": current_bid,
+        "matched_gaps": matched_gaps,
+        "personality": pers,
+    }
+
+
 def ai_should_exercise_rtm(
     db: Session,
     room: AuctionRoom,
@@ -226,10 +301,8 @@ def ai_should_exercise_rtm(
     sp: SeasonPlayer,
     current_bid: float,
 ) -> bool:
-    if not (team.is_ai or team.is_disconnected_ai_takeover):
-        return False
-    max_val = compute_ai_valuation(db, room, rule, team, sp)
-    return current_bid <= max_val * 1.02 and team.remaining_purse >= current_bid
+    exercise, _, _ = evaluate_ai_rtm_decision(db, room, rule, team, sp, current_bid)
+    return exercise
 
 
 def ai_rtm_counter_bid_amount(

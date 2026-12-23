@@ -29,7 +29,7 @@ from app.db.models import (
 from app.services.ai_engine import (
     AI_PERSONALITIES,
     ai_rtm_counter_bid_amount,
-    ai_should_exercise_rtm,
+    evaluate_ai_rtm_decision,
     pick_ai_bidder,
 )
 from app.services.auction_engine import (
@@ -382,7 +382,19 @@ class RoomConnectionManager:
                         rtm_team = db.query(AuctionTeam).filter(AuctionTeam.id == room.rtm_eligible_auction_team_id).first()
                         if sp and rtm_team:
                             if (rtm_team.is_ai or rtm_team.is_disconnected_ai_takeover) and now_mono >= self._next_ai_action_at.get(room_code, 0.0):
-                                should_match = ai_should_exercise_rtm(db, room, rule, rtm_team, sp, float(room.current_bid or sp.base_price))
+                                should_match, rtm_reason, rtm_meta = evaluate_ai_rtm_decision(
+                                    db, room, rule, rtm_team, sp, float(room.current_bid or sp.base_price)
+                                )
+                                rtm_log = list(room.rtm_analytics_json or [])
+                                rtm_log.append(
+                                    {
+                                        "player_name": sp.player.full_name,
+                                        "team_code": rtm_team.historical_code,
+                                        "reason": rtm_reason,
+                                        **rtm_meta,
+                                    }
+                                )
+                                room.rtm_analytics_json = rtm_log[-60:]
                                 resolve_rtm_decision(db, room, rtm_team, should_match, is_ai=True)
                                 self._next_ai_action_at[room_code] = now_mono + 1.2
                                 changed = True
@@ -408,7 +420,19 @@ class RoomConnectionManager:
                         rtm_team = db.query(AuctionTeam).filter(AuctionTeam.id == room.rtm_eligible_auction_team_id).first()
                         if sp and rtm_team:
                             if (rtm_team.is_ai or rtm_team.is_disconnected_ai_takeover) and now_mono >= self._next_ai_action_at.get(room_code, 0.0):
-                                should_match = ai_should_exercise_rtm(db, room, rule, rtm_team, sp, float(room.current_bid or sp.base_price))
+                                should_match, rtm_reason, rtm_meta = evaluate_ai_rtm_decision(
+                                    db, room, rule, rtm_team, sp, float(room.current_bid or sp.base_price)
+                                )
+                                rtm_log = list(room.rtm_analytics_json or [])
+                                rtm_log.append(
+                                    {
+                                        "player_name": sp.player.full_name,
+                                        "team_code": rtm_team.historical_code,
+                                        "reason": rtm_reason,
+                                        **rtm_meta,
+                                    }
+                                )
+                                room.rtm_analytics_json = rtm_log[-60:]
                                 resolve_rtm_decision(db, room, rtm_team, should_match, is_ai=True)
                                 changed = True
                             elif end_dt and now_dt >= end_dt:

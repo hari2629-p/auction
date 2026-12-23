@@ -6,6 +6,10 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
+from app.data.player_enrichment import (
+    compute_eligible_roles_for_season_player,
+    sync_global_stats_for_seeded_players,
+)
 from app.data.players_2008 import PLAYERS_2008, RETENTIONS_2008, SOURCE as SOURCE_2008
 from app.data.players_2016 import PLAYERS_2016, RETENTIONS_2016, SOURCE as SOURCE_2016
 from app.data.players_2018 import PLAYERS_2018, RETENTIONS_2018, SOURCE as SOURCE_2018
@@ -64,6 +68,16 @@ def init_db() -> None:
                     conn.exec_driver_sql("ALTER TABLE auction_rooms ADD COLUMN accelerated_requirements_json JSON NOT NULL DEFAULT '{}'")
                 if "normal_queue_backup_json" not in room_cols:
                     conn.exec_driver_sql("ALTER TABLE auction_rooms ADD COLUMN normal_queue_backup_json JSON NOT NULL DEFAULT '{}'")
+                if "blind_lot_order" not in room_cols:
+                    conn.exec_driver_sql("ALTER TABLE auction_rooms ADD COLUMN blind_lot_order BOOLEAN NOT NULL DEFAULT 0")
+                if "rtm_analytics_json" not in room_cols:
+                    conn.exec_driver_sql("ALTER TABLE auction_rooms ADD COLUMN rtm_analytics_json JSON NOT NULL DEFAULT '[]'")
+            sp_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(season_players)").fetchall()]
+            if sp_cols:
+                if "eligible_roles_json" not in sp_cols:
+                    conn.exec_driver_sql("ALTER TABLE season_players ADD COLUMN eligible_roles_json JSON NOT NULL DEFAULT '[]'")
+                if "role_confidence" not in sp_cols:
+                    conn.exec_driver_sql("ALTER TABLE season_players ADD COLUMN role_confidence VARCHAR(24) NOT NULL DEFAULT 'verified'")
             player_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(players)").fetchall()]
             if player_cols:
                 if "date_of_birth" not in player_cols:
@@ -89,6 +103,10 @@ def init_db() -> None:
             conn.exec_driver_sql("ALTER TABLE IF EXISTS season_players ALTER COLUMN data_provenance TYPE VARCHAR(300)")
             conn.exec_driver_sql("ALTER TABLE IF EXISTS player_stats ALTER COLUMN source_name TYPE VARCHAR(300)")
             conn.exec_driver_sql("ALTER TABLE IF EXISTS retentions ALTER COLUMN notes TYPE TEXT")
+            conn.exec_driver_sql("ALTER TABLE IF EXISTS auction_rooms ADD COLUMN IF NOT EXISTS blind_lot_order BOOLEAN NOT NULL DEFAULT FALSE")
+            conn.exec_driver_sql("ALTER TABLE IF EXISTS auction_rooms ADD COLUMN IF NOT EXISTS rtm_analytics_json JSON NOT NULL DEFAULT '[]'")
+            conn.exec_driver_sql("ALTER TABLE IF EXISTS season_players ADD COLUMN IF NOT EXISTS eligible_roles_json JSON NOT NULL DEFAULT '[]'")
+            conn.exec_driver_sql("ALTER TABLE IF EXISTS season_players ADD COLUMN IF NOT EXISTS role_confidence VARCHAR(24) NOT NULL DEFAULT 'verified'")
 
 
 def seed_all(db: Session) -> None:
@@ -217,6 +235,11 @@ def seed_all(db: Session) -> None:
                 db.add(sp)
                 db.flush()
 
+            if not sp.eligible_roles_json:
+                roles, conf = compute_eligible_roles_for_season_player(sp)
+                sp.eligible_roles_json = roles
+                sp.role_confidence = conf
+
             existing_stat = db.query(PlayerStat).filter(PlayerStat.season_player_id == sp.id).first()
             sdict = pdata.get("stats")
             if not existing_stat:
@@ -313,3 +336,5 @@ def seed_all(db: Session) -> None:
 
     db.commit()
     consolidate_duplicate_players(db)
+    sync_global_stats_for_seeded_players(db)
+    db.commit()

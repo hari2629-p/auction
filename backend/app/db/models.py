@@ -136,6 +136,8 @@ class SeasonPlayer(Base):
     death_bowler: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_opener: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_finisher: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    eligible_roles_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    role_confidence: Mapped[str] = mapped_column(String(24), default="verified", nullable=False)
     data_provenance: Mapped[str] = mapped_column(String(300), default="verified", nullable=False)
 
     season: Mapped["Season"] = relationship("Season", back_populates="season_players")
@@ -279,6 +281,8 @@ class AuctionRoom(Base):
     accelerated_phase: Mapped[str] = mapped_column(String(32), default="none", nullable=False)
     accelerated_requirements_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     normal_queue_backup_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    blind_lot_order: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    rtm_analytics_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -405,3 +409,70 @@ class AuctionResult(Base):
 
     room: Mapped["AuctionRoom"] = relationship("AuctionRoom", back_populates="results")
     auction_team: Mapped["AuctionTeam"] = relationship("AuctionTeam")
+
+
+# 15. auction_predictions
+class AuctionPrediction(Base):
+    __tablename__ = "auction_predictions"
+    __table_args__ = (
+        UniqueConstraint("room_id", "participant_id", "season_player_id", name="uq_prediction_room_part_player"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    room_id: Mapped[int] = mapped_column(ForeignKey("auction_rooms.id", ondelete="CASCADE"), nullable=False, index=True)
+    participant_id: Mapped[int] = mapped_column(ForeignKey("auction_participants.id", ondelete="CASCADE"), nullable=False, index=True)
+    season_player_id: Mapped[int] = mapped_column(ForeignKey("season_players.id", ondelete="CASCADE"), nullable=False, index=True)
+    predicted_price: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    predicted_team_id: Mapped[Optional[int]] = mapped_column(ForeignKey("auction_teams.id", ondelete="SET NULL"), nullable=True)
+    predicted_outcome: Mapped[str] = mapped_column(String(16), default="sold", nullable=False)  # sold, unsold
+    predicted_rtm: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_locked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    locked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    accuracy_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    price_diff: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    points_earned: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    room: Mapped["AuctionRoom"] = relationship("AuctionRoom")
+    participant: Mapped["AuctionParticipant"] = relationship("AuctionParticipant")
+    season_player: Mapped["SeasonPlayer"] = relationship("SeasonPlayer")
+
+
+# 16. player_global_stats
+class PlayerGlobalStat(Base):
+    __tablename__ = "player_global_stats"
+    __table_args__ = (
+        UniqueConstraint("player_id", "format", "competition", "source_org", name="uq_player_global_stat"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    player_id: Mapped[int] = mapped_column(ForeignKey("players.id", ondelete="CASCADE"), nullable=False, index=True)
+    format: Mapped[str] = mapped_column(String(32), nullable=False, index=True)  # ipl_career, ipl_season, t20i, odi, test, domestic_t20, domestic_other
+    competition: Mapped[str] = mapped_column(String(80), nullable=False)
+    season_range: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+    matches: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    innings: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    runs: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    batting_average: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    strike_rate: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    highest_score: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    hundreds: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    fifties: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    fours: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    sixes: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    overs: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    wickets: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    economy: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    bowling_average: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    bowling_strike_rate: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    best_bowling: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    catches: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    stumpings: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    awards_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    source_org: Mapped[str] = mapped_column(String(60), nullable=False)  # ICC, BCCI, ECB, Cricket Australia, CSA, PCB, SLC, BCB, NZC, CWI, Cricsheet, ESPNcricinfo
+    source_url: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+    last_updated: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    verification_status: Mapped[str] = mapped_column(String(32), default="verified", nullable=False)  # verified, provisional, discrepancy_flagged
+    discrepancy_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    player: Mapped["Player"] = relationship("Player")

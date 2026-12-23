@@ -1,15 +1,19 @@
-"""Shared Squad Analysis, Budget Reserve, Role Classification, and Accelerated Auction Service.
+"""Shared Squad Analysis, Budget Reserve, Multi-Role Classification, and Demand Analytics Service.
 
 Single source of truth used by:
-- Demand-Based Accelerated Auction (role matching, requirement validation, live progress)
-- Squad Management & Budget Visualization (safe bidding budget, reserve warnings, role gaps)
-- AI Bidding Engine (unfilled roles, purse utilization targets, smart competition)
+- Demand-Based Accelerated Auction (role-wise demand %, supply ratio, live progress)
+- Squad Management & Budget Visualization (safe bidding budget, reserve warnings, live role tracker)
+- AI Bidding & RTM Engine (unfilled roles, purse utilization targets, smart competition)
+- Playing XI Builder (squad depth vs XI role allocation)
 """
 
 from __future__ import annotations
 
+from typing import Optional
+
 from sqlalchemy.orm import Session
 
+from app.data.player_enrichment import compute_eligible_roles_for_season_player
 from app.db.models import (
     AuctionPurchase,
     AuctionRoom,
@@ -25,17 +29,49 @@ from app.services.rule_engine import (
 )
 
 ACCELERATED_ROLES = [
-    {"key": "WK", "label": "Wicketkeeper", "target": 2},
-    {"key": "OPENER", "label": "Opening Batter", "target": 2},
-    {"key": "TOP_ORDER", "label": "Top-Order Batter", "target": 2},
-    {"key": "MIDDLE_ORDER", "label": "Middle-Order Batter", "target": 3},
-    {"key": "FINISHER", "label": "Finisher", "target": 2},
-    {"key": "PACER", "label": "Pace Bowler", "target": 4},
-    {"key": "SPINNER", "label": "Spin Bowler", "target": 2},
-    {"key": "PACE_AR", "label": "Fast-Bowling All-Rounder", "target": 1},
-    {"key": "SPIN_AR", "label": "Spin-Bowling All-Rounder", "target": 1},
-    {"key": "ALL_ROUNDER", "label": "General All-Rounder", "target": 2},
+    {"key": "WK", "label": "Wicketkeeper", "target": 2, "category": "Wicketkeepers"},
+    {"key": "OPENER", "label": "Opening Batter", "target": 3, "category": "Batting"},
+    {"key": "TOP_ORDER", "label": "Top-Order Batter", "target": 2, "category": "Batting"},
+    {"key": "MIDDLE_ORDER", "label": "Middle-Order Batter", "target": 4, "category": "Batting"},
+    {"key": "FINISHER", "label": "Finisher", "target": 2, "category": "Batting"},
+    {"key": "PACER", "label": "Pace Bowler", "target": 4, "category": "Bowlers"},
+    {"key": "SPINNER", "label": "Spinner", "target": 2, "category": "Bowlers"},
+    {"key": "PACE_AR", "label": "Pace All-Rounder", "target": 2, "category": "All-Rounders"},
+    {"key": "SPIN_AR", "label": "Spin All-Rounder", "target": 1, "category": "All-Rounders"},
+    {"key": "ALL_ROUNDER", "label": "General All-Rounder", "target": 2, "category": "All-Rounders"},
 ]
+
+DETAILED_ROLE_TRACKER_SPEC = [
+    # Batting
+    {"key": "OPENER", "label": "Openers", "target": 3, "category": "Batting"},
+    {"key": "MIDDLE_ORDER", "label": "Middle-Order Batters", "target": 4, "category": "Batting"},
+    {"key": "FINISHER", "label": "Finishers", "target": 2, "category": "Batting"},
+    # Wicketkeepers
+    {"key": "WK", "label": "Wicketkeepers (All)", "target": 2, "category": "Wicketkeepers"},
+    {"key": "OPENING_WK", "label": "Opening Wicketkeepers", "target": 1, "category": "Wicketkeepers"},
+    {"key": "MIDDLE_ORDER_WK", "label": "Middle-Order Wicketkeepers", "target": 1, "category": "Wicketkeepers"},
+    {"key": "FINISHING_WK", "label": "Finishing Wicketkeepers", "target": 1, "category": "Wicketkeepers"},
+    # All-rounders
+    {"key": "PACE_AR", "label": "Pace All-Rounders", "target": 2, "category": "All-Rounders"},
+    {"key": "SPIN_AR", "label": "Spin All-Rounders", "target": 1, "category": "All-Rounders"},
+    {"key": "BATTING_AR", "label": "Batting All-Rounders", "target": 1, "category": "All-Rounders"},
+    {"key": "BOWLING_AR", "label": "Bowling All-Rounders", "target": 1, "category": "All-Rounders"},
+    # Bowlers
+    {"key": "FAST_BOWLER", "label": "Fast Bowlers", "target": 3, "category": "Bowlers"},
+    {"key": "MEDIUM_PACER", "label": "Medium Pacers", "target": 2, "category": "Bowlers"},
+    {"key": "SPINNER", "label": "Spinners", "target": 2, "category": "Bowlers"},
+    {"key": "POWERPLAY_BOWLER", "label": "Powerplay Bowlers", "target": 2, "category": "Bowlers"},
+    {"key": "MIDDLE_OVERS_BOWLER", "label": "Middle-Over Bowlers", "target": 2, "category": "Bowlers"},
+    {"key": "DEATH_BOWLER", "label": "Death-Over Bowlers", "target": 2, "category": "Bowlers"},
+]
+
+
+def get_player_eligible_roles(sp: SeasonPlayer) -> list[str]:
+    """Return all role keys a SeasonPlayer is genuinely eligible to fulfill."""
+    if sp.eligible_roles_json:
+        return list(sp.eligible_roles_json)
+    roles, _ = compute_eligible_roles_for_season_player(sp)
+    return roles
 
 
 def get_detailed_role_labels(sp: SeasonPlayer) -> dict:
@@ -44,37 +80,41 @@ def get_detailed_role_labels(sp: SeasonPlayer) -> dict:
     role = pl.primary_role
     sub = (pl.sub_role or "").lower()
     bstyle = (pl.bowling_style or "").lower()
+    elig = set(get_player_eligible_roles(sp))
 
     positions: list[str] = []
     phases: list[str] = []
 
-    if role == "WK":
-        if sp.is_opener or sub == "opener":
+    if role == "WK" or "WK" in elig:
+        if "OPENING_WK" in elig or sp.is_opener or sub == "opener":
             positions.append("Opening Wicketkeeper")
-        if sp.is_finisher or sub == "finisher":
+        if "FINISHING_WK" in elig or sp.is_finisher or sub == "finisher":
             positions.append("Finishing Wicketkeeper")
-        if not positions or sub in ("middle_order", "wk_bat"):
+        if "MIDDLE_ORDER_WK" in elig or not positions or sub in ("middle_order", "wk_bat"):
             positions.append("Middle-Order Wicketkeeper")
-    elif role == "BAT":
-        if sp.is_opener or sub == "opener":
+
+    if role == "BAT":
+        if "OPENER" in elig or sp.is_opener or sub == "opener":
             positions.append("Opener")
-        if sp.is_finisher or sub == "finisher":
+        if "TOP_ORDER" in elig and "Opener" not in positions:
+            positions.append("Top-Order Batter")
+        if "MIDDLE_ORDER" in elig or sub in ("middle_order", "top_order", "batter"):
+            positions.append("Middle-Order Batter")
+        if "FINISHER" in elig or sp.is_finisher or sub == "finisher":
             positions.append("Finisher")
-        if not positions or sub in ("middle_order", "top_order", "batter"):
-            positions.append("Middle-Order Batter" if not sp.is_opener else "Top-Order Batter")
     elif role == "AR":
-        if "spin" in sub or any(k in bstyle for k in ("spin", "orthodox", "chinaman", "break")):
+        if "SPIN_AR" in elig or "spin" in sub or any(k in bstyle for k in ("spin", "orthodox", "chinaman", "break")):
             positions.append("Spin All-Rounder")
-        elif "pace" in sub or any(k in bstyle for k in ("fast", "medium", "seam")):
+        elif "PACE_AR" in elig or "pace" in sub or any(k in bstyle for k in ("fast", "medium", "seam")):
             positions.append("Pace All-Rounder")
         else:
             positions.append("All-Rounder")
-        if sp.is_opener:
+        if "OPENER" in elig or sp.is_opener:
             positions.append("Opener")
-        elif sp.is_finisher:
-            positions.append("Finisher")
-        else:
+        if "MIDDLE_ORDER" in elig and "Opener" not in positions:
             positions.append("Middle Order")
+        if "FINISHER" in elig or sp.is_finisher:
+            positions.append("Finisher")
     elif role == "BOWL":
         if "leg" in bstyle:
             positions.append("Leg Spinner")
@@ -82,63 +122,106 @@ def get_detailed_role_labels(sp: SeasonPlayer) -> dict:
             positions.append("Off Spinner")
         elif "orthodox" in bstyle or "slow left" in bstyle:
             positions.append("Left-Arm Orthodox Spinner")
-        elif "spin" in sub or "spin" in bstyle:
+        elif "SPINNER" in elig or "spin" in sub or "spin" in bstyle:
             positions.append("Spin Bowler")
         elif "fast-medium" in bstyle:
             positions.append("Fast-Medium Bowler")
-        elif "fast" in bstyle:
+        elif "FAST_BOWLER" in elig or "fast" in bstyle:
             positions.append("Fast Bowler")
-        elif "medium" in bstyle:
+        elif "MEDIUM_PACER" in elig or "medium" in bstyle:
             positions.append("Medium Pacer")
         else:
             positions.append("Pace Bowler" if sub != "spinner" else "Spin Bowler")
 
-    if sp.powerplay_bowler:
+    if sp.powerplay_bowler or "POWERPLAY_BOWLER" in elig:
         phases.append("Powerplay Specialist")
-    if sp.death_bowler:
+    if sp.death_bowler or "DEATH_BOWLER" in elig:
         phases.append("Death-Overs Specialist")
-    if sp.is_opener and role in ("BAT", "WK", "AR"):
+    if (sp.is_opener or "OPENER" in elig) and role in ("BAT", "WK", "AR"):
         phases.append("Powerplay Batting")
-    if sp.is_finisher:
+    if sp.is_finisher or "FINISHER" in elig:
         phases.append("Death-Overs Batting")
     if not phases and role in ("BOWL", "AR"):
         phases.append("Middle-Overs Specialist")
 
     return {
         "primary": role,
-        "positions": positions,
-        "phases": phases,
+        "positions": list(dict.fromkeys(positions)),
+        "phases": list(dict.fromkeys(phases)),
+        "eligible_roles": sorted(elig),
+        "confidence": getattr(sp, "role_confidence", "verified") or "verified",
     }
 
 
 def player_matches_role(sp: SeasonPlayer, role_key: str) -> bool:
-    """Return True if SeasonPlayer `sp` satisfies the requested accelerated role key."""
-    pl = sp.player
-    p_role = pl.primary_role
-    sub = (pl.sub_role or "").lower()
+    """Return True if SeasonPlayer `sp` satisfies the requested role key (multi-role aware)."""
     rk = role_key.upper()
+    elig = set(get_player_eligible_roles(sp))
+    if rk in elig:
+        return True
 
-    if rk == "WK":
-        return p_role == "WK"
-    if rk == "OPENER":
-        return bool(sp.is_opener or sub == "opener")
-    if rk == "TOP_ORDER":
-        return p_role in ("BAT", "WK") and (bool(sp.is_opener) or sub in ("opener", "top_order", "batter"))
-    if rk == "MIDDLE_ORDER":
-        return p_role in ("BAT", "WK") and not sp.is_opener
-    if rk == "FINISHER":
-        return bool(sp.is_finisher or sub == "finisher")
+    # Compatibility mappings across broad vs specific role keys
     if rk == "PACER":
-        return p_role == "BOWL" and sub not in ("spinner", "spin_ar")
-    if rk == "SPINNER":
-        return p_role == "BOWL" and sub in ("spinner", "spin_ar")
-    if rk == "PACE_AR":
-        return p_role == "AR" and sub not in ("spinner", "spin_ar")
-    if rk == "SPIN_AR":
-        return p_role == "AR" and sub in ("spinner", "spin_ar")
+        return bool(elig & {"PACER", "FAST_BOWLER", "MEDIUM_PACER"})
+    if rk == "FAST_BOWLER":
+        return bool(elig & {"FAST_BOWLER", "PACER"})
     if rk == "ALL_ROUNDER":
-        return p_role == "AR"
+        return bool(elig & {"ALL_ROUNDER", "PACE_AR", "SPIN_AR", "BATTING_AR", "BOWLING_AR"})
     return False
+
+
+def _compute_xi_role_allocation(purchases: list[AuctionPurchase], submitted_xi: dict) -> dict[str, int]:
+    """Count each player in the confirmed Playing XI under exactly ONE assigned role (no double counting)."""
+    allocation: dict[str, int] = {r["key"]: 0 for r in DETAILED_ROLE_TRACKER_SPEC}
+    player_ids = list((submitted_xi or {}).get("player_ids") or [])
+    if not player_ids:
+        return allocation
+    pur_by_sp = {p.season_player_id: p.season_player for p in purchases}
+    wk_id = submitted_xi.get("wicketkeeper_id")
+
+    for idx, sp_id in enumerate(player_ids):
+        sp = pur_by_sp.get(sp_id)
+        if not sp:
+            continue
+        pl = sp.player
+        if sp_id == wk_id or (wk_id is None and pl.primary_role == "WK"):
+            allocation["WK"] += 1
+            if idx < 2:
+                allocation["OPENING_WK"] += 1
+            elif idx >= 5:
+                allocation["FINISHING_WK"] += 1
+            else:
+                allocation["MIDDLE_ORDER_WK"] += 1
+        elif pl.primary_role == "AR":
+            elig = set(get_player_eligible_roles(sp))
+            if "SPIN_AR" in elig:
+                allocation["SPIN_AR"] += 1
+            else:
+                allocation["PACE_AR"] += 1
+        elif pl.primary_role == "BOWL":
+            elig = set(get_player_eligible_roles(sp))
+            if "SPINNER" in elig:
+                allocation["SPINNER"] += 1
+            elif "FAST_BOWLER" in elig:
+                allocation["FAST_BOWLER"] += 1
+            else:
+                allocation["MEDIUM_PACER"] += 1
+        else:
+            if idx < 2:
+                allocation["OPENER"] += 1
+            elif idx >= 5:
+                allocation["FINISHER"] += 1
+            else:
+                allocation["MIDDLE_ORDER"] += 1
+    return allocation
+
+
+def _scaled_role_target(base_target: int, effective_min_squad: int) -> int:
+    """Scale role targets proportionally to the room's season squad size."""
+    if effective_min_squad >= 18:
+        return base_target
+    ratio = max(0.5, effective_min_squad / 18.0)
+    return max(1, round(base_target * ratio))
 
 
 def analyze_team_squad_and_budget(
@@ -146,7 +229,7 @@ def analyze_team_squad_and_budget(
     room: AuctionRoom,
     team: AuctionTeam,
 ) -> dict:
-    """Compute authoritative squad role counts, unfilled role gaps, reserve, and safe bidding budget."""
+    """Compute authoritative squad role availability, XI role allocation, unfilled gaps, reserve, and safe budget."""
     rule: AuctionRule = room.season.rules
     purchases = (
         db.query(AuctionPurchase)
@@ -161,25 +244,68 @@ def analyze_team_squad_and_budget(
     vacant_max = max(0, max_squad - squad_size)
 
     min_base = get_min_player_base_price(rule.currency)
-    # Reserve is for remaining slots up to min_squad (excluding the 1 slot being bid on, or full remaining for dashboard)
     reserve_full = round(remaining_required * min_base, 2)
     reserve_after_one = min_reserve_needed(squad_size, min_squad, min_base)
     safe_bidding_budget = round(max(0.0, team.remaining_purse - reserve_full), 2)
     safe_next_bid_budget = round(max(0.0, team.remaining_purse - reserve_after_one), 2)
 
+    # Squad Role Availability (multi-role capable players counted under each eligible role; player never duplicated in squad)
     acquired_by_role: dict[str, int] = {r["key"]: 0 for r in ACCELERATED_ROLES}
+    detailed_avail: dict[str, int] = {r["key"]: 0 for r in DETAILED_ROLE_TRACKER_SPEC}
+    flexible_players: list[dict] = []
+
     for pur in purchases:
         sp = pur.season_player
+        matched_accel = []
         for r in ACCELERATED_ROLES:
             if player_matches_role(sp, r["key"]):
                 acquired_by_role[r["key"]] += 1
+                matched_accel.append(r["label"])
+        for r in DETAILED_ROLE_TRACKER_SPEC:
+            if player_matches_role(sp, r["key"]):
+                detailed_avail[r["key"]] += 1
+        if len(matched_accel) >= 2:
+            flexible_players.append(
+                {
+                    "season_player_id": sp.id,
+                    "full_name": sp.player.full_name,
+                    "primary_role": sp.player.primary_role,
+                    "covers_roles": matched_accel,
+                }
+            )
+
+    role_tracker: list[dict] = []
+    for r in DETAILED_ROLE_TRACKER_SPEC:
+        req = _scaled_role_target(r["target"], min_squad)
+        have = detailed_avail[r["key"]]
+        rem = max(0, req - have)
+        role_tracker.append(
+            {
+                "key": r["key"],
+                "category": r["category"],
+                "label": r["label"],
+                "available": have,
+                "required": req,
+                "remaining": rem,
+                "status": "satisfied" if rem == 0 else ("low_depth" if have > 0 else "missing"),
+            }
+        )
 
     unfilled_roles: list[dict] = []
     for r in ACCELERATED_ROLES:
+        req = _scaled_role_target(r["target"], min_squad)
         have = acquired_by_role[r["key"]]
-        needed = max(0, r["target"] - have)
+        needed = max(0, req - have)
         if needed > 0:
             unfilled_roles.append({"key": r["key"], "label": r["label"], "have": have, "needed": needed})
+
+    xi_allocation = _compute_xi_role_allocation(purchases, team.submitted_xi_json or {})
+    can_construct_valid_xi = (
+        squad_size >= 11
+        and counts["roles"].get("WK", 0) >= 1
+        and (counts["roles"].get("BOWL", 0) + counts["roles"].get("AR", 0)) >= 4
+        and (squad_size - counts["overseas"]) >= max(0, 11 - rule.max_overseas_in_xi)
+    )
 
     spent = round(team.starting_purse - team.remaining_purse, 2)
     purse_used_pct = round((spent / team.starting_purse) * 100.0, 1) if team.starting_purse > 0 else 0.0
@@ -207,6 +333,130 @@ def analyze_team_squad_and_budget(
         "remaining_overseas_slots": max(0, rule.max_overseas_in_squad - counts["overseas"]),
         "acquired_by_role": acquired_by_role,
         "unfilled_roles": unfilled_roles,
+        "role_tracker": role_tracker,
+        "xi_role_allocation": xi_allocation,
+        "flexible_players": flexible_players,
+        "can_construct_valid_xi": can_construct_valid_xi,
+    }
+
+
+def compute_demand_analytics(db: Session, room: AuctionRoom) -> dict:
+    """Compute percentage-based role demand, available supply, demand-to-supply ratio, and live insights."""
+    teams = sorted(db.query(AuctionTeam).filter(AuctionTeam.room_id == room.id).all(), key=lambda t: t.id)
+    total_teams = len(teams)
+    acquired_ids = {
+        p.season_player_id
+        for p in db.query(AuctionPurchase).filter(AuctionPurchase.room_id == room.id).all()
+    }
+    unsold_ids = set(room.unsold_ids_json or [])
+    allow_unsold = bool(room.accelerated_active or room.round_number >= 2)
+
+    all_sp = (
+        db.query(SeasonPlayer)
+        .filter(
+            SeasonPlayer.season_id == room.season_id,
+            SeasonPlayer.is_auction_eligible == True,  # noqa: E712
+        )
+        .all()
+    )
+    remaining_pool = [
+        sp for sp in all_sp
+        if sp.id not in acquired_ids and (allow_unsold or sp.id not in unsold_ids)
+    ]
+
+    team_analyses = {t.id: analyze_team_squad_and_budget(db, room, t) for t in teams}
+    explicit_reqs = room.accelerated_requirements_json or {}
+
+    roles_summary: list[dict] = []
+    for r in DETAILED_ROLE_TRACKER_SPEC:
+        rk = r["key"]
+        teams_needing = 0
+        needing_codes: list[str] = []
+        for t in teams:
+            ta = team_analyses[t.id]
+            t_req_map = explicit_reqs.get(str(t.id))
+            if isinstance(t_req_map, dict) and t_req_map:
+                need = int(t_req_map.get(rk, 0)) > 0
+            else:
+                tracker_row = next((x for x in ta["role_tracker"] if x["key"] == rk), None)
+                need = bool(tracker_row and tracker_row["remaining"] > 0)
+            if need:
+                teams_needing += 1
+                needing_codes.append(t.historical_code)
+
+        demand_pct = round((teams_needing / max(1, total_teams)) * 100.0, 1)
+        teams_filled = max(0, total_teams - teams_needing)
+        avail_players = sum(1 for sp in remaining_pool if player_matches_role(sp, rk))
+        ratio = round(teams_needing / avail_players, 2) if avail_players > 0 else (float(teams_needing) if teams_needing > 0 else 0.0)
+
+        high_demand = demand_pct >= 50.0
+        low_supply = avail_players == 0 or ratio >= 1.2
+        if high_demand and low_supply:
+            supply_status = "high_demand_low_supply"
+        elif high_demand:
+            supply_status = "high_demand_sufficient_supply"
+        elif low_supply and teams_needing > 0:
+            supply_status = "low_demand_low_supply"
+        else:
+            supply_status = "low_demand_sufficient_supply"
+
+        roles_summary.append(
+            {
+                "key": rk,
+                "label": r["label"],
+                "category": r["category"],
+                "teams_needing": teams_needing,
+                "teams_filled": teams_filled,
+                "total_teams": total_teams,
+                "demand_pct": demand_pct,
+                "available_players": avail_players,
+                "demand_supply_ratio": ratio,
+                "supply_status": supply_status,
+                "shortage_warning": teams_needing > avail_players,
+                "needing_team_codes": needing_codes,
+            }
+        )
+
+    roles_summary.sort(key=lambda x: (x["demand_pct"], x["demand_supply_ratio"]), reverse=True)
+
+    franchise_demands: list[dict] = []
+    for t in teams:
+        ta = team_analyses[t.id]
+        missing = [x for x in ta["role_tracker"] if x["remaining"] > 0]
+        franchise_demands.append(
+            {
+                "auction_team_id": t.id,
+                "code": t.historical_code,
+                "name": t.historical_name,
+                "is_ai": t.is_ai,
+                "squad_size": ta["squad_size"],
+                "players_required": ta["players_required"],
+                "remaining_purse": ta["remaining_purse"],
+                "minimum_reserve": ta["minimum_reserve"],
+                "safe_bidding_budget": ta["safe_bidding_budget"],
+                "remaining_overseas_slots": ta["remaining_overseas_slots"],
+                "mandatory_needs": [x["label"] for x in missing if x["available"] == 0][:5],
+                "tactical_needs": [x["label"] for x in missing if x["available"] > 0][:5],
+            }
+        )
+
+    insights: list[str] = []
+    for row in roles_summary[:4]:
+        if row["teams_needing"] > 0:
+            insights.append(
+                f"{row['label']} are in demand: {row['demand_pct']}% of franchises ({row['teams_needing']}/{total_teams}) still require one."
+            )
+        if row["shortage_warning"]:
+            insights.append(
+                f"Supply alert: Only {row['available_players']} eligible {row['label'].lower()} remain for {row['teams_needing']} interested franchises."
+            )
+
+    return {
+        "total_franchises": total_teams,
+        "remaining_eligible_players": len(remaining_pool),
+        "roles": roles_summary,
+        "franchise_demands": franchise_demands,
+        "insights": insights[:6],
     }
 
 

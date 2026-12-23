@@ -20,7 +20,9 @@ import {
   Zap,
 } from "lucide-react";
 import { api } from "../api";
+import { AuctionIntelligencePanels } from "../components/AuctionIntelligencePanels";
 import { PlayerAvatar } from "../components/PlayerAvatar";
+import { PlayerProfileModal } from "../components/PlayerProfileModal";
 import { formatMoney, roleBadgeClass, roleLabel } from "../lib/format";
 import { playBidSound, playGavelSound, playRtmSound } from "../lib/sound";
 import type { AppScreen, LotBoardItem, RoomState } from "../types";
@@ -42,6 +44,7 @@ export const AuctionRoomPage: React.FC<AuctionRoomPageProps> = ({
 }) => {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [profilePlayerId, setProfilePlayerId] = useState<number | null>(null);
   const [localTimer, setLocalTimer] = useState<number>(room.auction.timer_seconds_remaining ?? 0);
   const [customCounter, setCustomCounter] = useState<string>("");
   const [soundOn, setSoundOn] = useState<boolean>(true);
@@ -688,9 +691,13 @@ export const AuctionRoomPage: React.FC<AuctionRoomPageProps> = ({
                           </span>
                         )}
                       </div>
-                      <h2 className="font-display font-extrabold text-4xl md:text-5xl text-white leading-none">
+                      <button
+                        onClick={() => setProfilePlayerId(lot.player_id)}
+                        className="font-display font-extrabold text-4xl md:text-5xl text-white hover:text-amber-300 leading-none text-left transition"
+                        title="View Global Cricket Profile"
+                      >
                         {lot.full_name}
-                      </h2>
+                      </button>
                       <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-300">
                         <span>{lot.nationality}</span>
                         {lot.batting_style && <span>• {lot.batting_style}</span>}
@@ -1495,6 +1502,16 @@ export const AuctionRoomPage: React.FC<AuctionRoomPageProps> = ({
           </div>
         </div>
       )}
+
+      <AuctionIntelligencePanels
+        room={room}
+        sessionToken={sessionToken}
+        participantId={participantId}
+        onOpenPlayerProfile={(pid) => setProfilePlayerId(pid)}
+        onRefreshState={() => api.getRoom(room.room_code).then(onRoomUpdated).catch(() => {})}
+      />
+
+      <PlayerProfileModal playerId={profilePlayerId} onClose={() => setProfilePlayerId(null)} />
 
       <style>{`
         .tag-pill {

@@ -12,6 +12,7 @@ from app.schemas.api_schemas import (
     CreateRoomRequest,
     HostActionRequest,
     JoinRoomRequest,
+    PredictionRequest,
     ReadyRequest,
     RtmCounterRequest,
     RtmDecisionRequest,
@@ -560,3 +561,35 @@ def api_get_room_lots(code: str, db: Session = Depends(get_db)):
             }
         )
     return out
+
+
+@router.post("/{code}/predictions")
+async def api_submit_prediction(code: str, body: PredictionRequest, db: Session = Depends(get_db)):
+    from app.services.auction_intelligence import submit_prediction
+
+    room = _get_room_or_404(db, code)
+    part = _get_participant_or_403(db, room, body.session_token)
+    ok, msg, pred = submit_prediction(
+        db=db,
+        room=room,
+        participant=part,
+        season_player_id=body.season_player_id,
+        predicted_price=body.predicted_price,
+        predicted_team_id=body.predicted_team_id,
+        predicted_outcome=body.predicted_outcome,
+        predicted_rtm=body.predicted_rtm,
+    )
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    db.refresh(room)
+    state = serialize_room_state(db, room)
+    await ws_manager.broadcast_state(room.room_code, state)
+    return {"message": msg, "prediction": pred}
+
+
+@router.get("/{code}/demand-analytics")
+def api_get_demand_analytics(code: str, db: Session = Depends(get_db)):
+    from app.services.squad_analysis import compute_demand_analytics
+
+    room = _get_room_or_404(db, code)
+    return compute_demand_analytics(db, room)

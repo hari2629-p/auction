@@ -185,11 +185,72 @@ export const api = {
       `/api/rooms/${encodeURIComponent(code)}/lineups/submit`,
       { method: "POST", body: JSON.stringify(payload) }
     ),
-  simulateTournament: (code: string, num_simulations = 30, seed?: string) =>
+  simulateTournament: (code: string, num_simulations = 30, seed?: string, scenario_mode = "dynamic") =>
     req<TournamentSimulationPayload>(
       `/api/rooms/${encodeURIComponent(code)}/simulate-tournament`,
-      { method: "POST", body: JSON.stringify({ num_simulations, seed }) }
+      { method: "POST", body: JSON.stringify({ num_simulations, seed, scenario_mode }) }
     ),
+  submitPrediction: (
+    code: string,
+    payload: {
+      session_token: string;
+      season_player_id: number;
+      predicted_price?: number | null;
+      predicted_team_id?: number | null;
+      predicted_outcome: "sold" | "unsold";
+      predicted_rtm: boolean;
+    }
+  ) =>
+    req<{ message: string; prediction: unknown }>(`/api/rooms/${encodeURIComponent(code)}/predictions`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getPlayerProfile: (playerId: number) =>
+    req<{
+      player: {
+        id: number;
+        slug: string;
+        full_name: string;
+        nationality: string;
+        is_overseas: boolean;
+        primary_role: string;
+        sub_role: string | null;
+        batting_style: string | null;
+        bowling_style: string | null;
+        photo_url: string | null;
+        aliases: string[];
+      };
+      stats_by_format: Record<
+        string,
+        Array<{
+          id: number;
+          format: string;
+          competition: string;
+          season_range: string | null;
+          matches: number | null;
+          innings: number | null;
+          runs: number | null;
+          batting_average: number | null;
+          strike_rate: number | null;
+          highest_score: string | null;
+          hundreds: number | null;
+          fifties: number | null;
+          overs: number | null;
+          wickets: number | null;
+          economy: number | null;
+          bowling_average: number | null;
+          bowling_strike_rate: number | null;
+          best_bowling: string | null;
+          catches: number | null;
+          stumpings: number | null;
+          source_org: string;
+          source_url: string | null;
+          last_updated: string | null;
+          verification_status: string;
+          discrepancy_note: string | null;
+        }>
+      >;
+    }>(`/api/seasons/players/${playerId}/profile`),
   startAccelerated: (code: string, session_token: string) =>
     req<RoomState>(`/api/rooms/${encodeURIComponent(code)}/accelerated/start`, {
       method: "POST",

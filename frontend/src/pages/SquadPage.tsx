@@ -18,6 +18,7 @@ import {
   Radar,
 } from "recharts";
 import { formatMoney, roleBadgeClass } from "../lib/format";
+import { PlayerProfileModal } from "../components/PlayerProfileModal";
 import type { AppScreen, RoomState } from "../types";
 
 interface SquadPageProps {
@@ -30,13 +31,14 @@ export const SquadPage: React.FC<SquadPageProps> = ({ room, participantId, onNav
   const defaultTeamId =
     room.teams.find((t) => t.participant_id === participantId)?.id ?? room.teams[0]?.id;
   const [selectedId, setSelectedId] = useState<number>(defaultTeamId);
+  const [profilePlayerId, setProfilePlayerId] = useState<number | null>(null);
 
   const team = room.teams.find((t) => t.id === selectedId) ?? room.teams[0];
   if (!team) return null;
 
-  const openers = team.purchases.filter((p) => p.is_opener).length;
-  const middleOrder = team.purchases.filter((p) => (p.primary_role === "BAT" || p.primary_role === "WK") && !p.is_opener).length;
-  const finishers = team.purchases.filter((p) => p.is_finisher).length;
+  const openers = team.budget_analysis?.acquired_by_role?.OPENER ?? team.purchases.filter((p) => p.is_opener).length;
+  const middleOrder = team.budget_analysis?.acquired_by_role?.MIDDLE_ORDER ?? team.purchases.filter((p) => (p.primary_role === "BAT" || p.primary_role === "WK") && !p.is_opener).length;
+  const finishers = team.budget_analysis?.acquired_by_role?.FINISHER ?? team.purchases.filter((p) => p.is_finisher).length;
   const ppBowlers = team.purchases.filter((p) => p.powerplay_bowler).length;
   const deathBowlers = team.purchases.filter((p) => p.death_bowler).length;
   const spinners = team.purchases.filter((p) => p.sub_role === "spinner" || p.sub_role === "spin_ar").length;
@@ -416,12 +418,16 @@ export const SquadPage: React.FC<SquadPageProps> = ({ room, participantId, onNav
                   {team.purchases.map((p) => (
                     <tr key={p.id} className="hover:bg-slate-900/50">
                       <td className="py-2.5 pr-3">
-                        <div className="font-medium text-white flex items-center gap-1.5">
+                        <button
+                          onClick={() => setProfilePlayerId(p.player_id)}
+                          className="font-medium text-white hover:text-amber-300 flex items-center gap-1.5 text-left"
+                          title="View Global Cricket Profile"
+                        >
                           {p.full_name}
                           {p.is_overseas && (
                             <span className="px-1 rounded bg-amber-400/15 text-amber-300 text-[9px] font-bold">OS</span>
                           )}
-                        </div>
+                        </button>
                         <div className="text-[10px] text-slate-400">{p.nationality}</div>
                       </td>
                       <td className="py-2.5 pr-3">
@@ -457,6 +463,93 @@ export const SquadPage: React.FC<SquadPageProps> = ({ room, participantId, onNav
           )}
         </div>
       </div>
+
+      {/* Live Squad Role Tracker (Multi-Role Availability vs XI Allocation) */}
+      {team.budget_analysis?.role_tracker && (
+        <div className="broadcast-panel p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold uppercase tracking-widest text-amber-400">
+                Live Squad Role Tracker — {team.code}
+              </div>
+              <p className="text-[11px] text-slate-400">
+                Squad Availability counts multi-role players across every position they can play without duplicating squad size. Selected XI Allocation counts each player once.
+              </p>
+            </div>
+            <span
+              className={`rounded-full px-3 py-1 text-[11px] font-semibold ${
+                team.budget_analysis.can_construct_valid_xi
+                  ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                  : "bg-amber-500/15 text-amber-300 border border-amber-500/30"
+              }`}
+            >
+              {team.budget_analysis.can_construct_valid_xi ? "Valid Playing XI Ready" : "Needs More Coverage for XI"}
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-slate-400 uppercase tracking-wider border-b border-slate-800">
+                  <th className="py-2 pr-3">Category</th>
+                  <th className="py-2 pr-3">Role</th>
+                  <th className="py-2 pr-2 text-right">Squad Available</th>
+                  <th className="py-2 pr-2 text-right">Required</th>
+                  <th className="py-2 pr-2 text-right">Remaining</th>
+                  <th className="py-2 pr-2 text-right">In Selected XI</th>
+                  <th className="py-2 text-right">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {team.budget_analysis.role_tracker.map((r) => {
+                  const xiCnt = team.budget_analysis?.xi_role_allocation?.[r.key] ?? 0;
+                  return (
+                    <tr key={r.key}>
+                      <td className="py-2 pr-3 text-[11px] text-slate-400">{r.category}</td>
+                      <td className="py-2 pr-3 font-medium text-white">{r.label}</td>
+                      <td className="py-2 pr-2 text-right font-semibold text-sky-300">{r.available}</td>
+                      <td className="py-2 pr-2 text-right text-slate-300">{r.required}</td>
+                      <td className="py-2 pr-2 text-right font-semibold text-amber-300">{r.remaining}</td>
+                      <td className="py-2 pr-2 text-right text-slate-300">{xiCnt}</td>
+                      <td className="py-2 text-right">
+                        <span
+                          className={`rounded px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                            r.status === "satisfied"
+                              ? "bg-emerald-500/15 text-emerald-300"
+                              : r.status === "low_depth"
+                              ? "bg-amber-500/15 text-amber-300"
+                              : "bg-red-500/15 text-red-300"
+                          }`}
+                        >
+                          {r.status.replace("_", " ")}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {team.budget_analysis.flexible_players && team.budget_analysis.flexible_players.length > 0 && (
+            <div className="pt-2 border-t border-slate-800">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                Multi-Role Flexible Players ({team.budget_analysis.flexible_players.length})
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {team.budget_analysis.flexible_players.map((fp) => (
+                  <span
+                    key={fp.season_player_id}
+                    className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-200"
+                  >
+                    <strong>{fp.full_name}</strong>: {fp.covers_roles.join(" + ")}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* AI Auction Intelligence Dashboard */}
       {room.ai_intelligence && room.ai_intelligence.length > 0 && (
@@ -503,6 +596,7 @@ export const SquadPage: React.FC<SquadPageProps> = ({ room, participantId, onNav
           </div>
         </div>
       )}
+      <PlayerProfileModal playerId={profilePlayerId} onClose={() => setProfilePlayerId(null)} />
     </div>
   );
 };

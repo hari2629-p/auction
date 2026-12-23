@@ -23,11 +23,20 @@ from app.db.models import (
     SeasonPlayer,
 )
 from app.services.ai_engine import PERSONALITY_LABELS, complete_all_squads_by_ai
+from app.services.auction_intelligence import (
+    compute_rtm_tracker,
+    get_predictions_summary,
+    get_upcoming_lots_preview,
+    lock_predictions_for_lot,
+    score_predictions_for_lot,
+    summarize_rtm_analytics,
+)
 from app.services.evaluation_engine import evaluate_room
 from app.services.squad_analysis import (
     ACCELERATED_ROLES,
     analyze_ai_intelligence,
     analyze_team_squad_and_budget,
+    compute_demand_analytics,
     evaluate_bid_risk,
     get_detailed_role_labels,
     player_matches_role,
@@ -229,6 +238,7 @@ def open_current_lot(db: Session, room: AuctionRoom) -> Optional[SeasonPlayer]:
     room.lot_phase = "bidding"
     room.paused_remaining_seconds = None
     room.timer_ends_at = utcnow() + timedelta(seconds=room.bid_timer_seconds)
+    lock_predictions_for_lot(db, room, sp.id)
     append_event(
         room,
         "lot_open",
@@ -328,6 +338,15 @@ def _finalize_sale(
     room.current_bidder_auction_team_id = winner.id
     room.lot_phase = "sold"
     room.timer_ends_at = utcnow() + timedelta(seconds=3.0)
+    score_predictions_for_lot(
+        db,
+        room,
+        sp.id,
+        "sold",
+        actual_price=price,
+        actual_team_id=winner.id,
+        actual_rtm=(acquisition_type == "rtm"),
+    )
     label = "via RTM!" if acquisition_type == "rtm" else "SOLD!"
     append_event(
         room,
@@ -360,6 +379,7 @@ def close_current_lot(db: Session, room: AuctionRoom) -> str:
         room.unsold_ids_json = unsold
         room.lot_phase = "unsold"
         room.timer_ends_at = utcnow() + timedelta(seconds=2.0)
+        score_predictions_for_lot(db, room, sp.id, "unsold")
         append_event(room, "unsold", f"{sp.player.full_name} goes UNSOLD.", {"season_player_id": sp.id})
         db.commit()
         return "unsold"
@@ -949,21 +969,32 @@ def launch_accelerated_round(db: Session, room: AuctionRoom, participant: Auctio
         .all()
     )
 
-    matched_ids: list[int] = []
+    demand_info = compute_demand_analytics(db, room)
+    ratio_by_role = {r["key"]: r["demand_supply_ratio"] for r in demand_info["roles"]}
+
+    matched_items: list[tuple[float, int]] = []
     seen_ids: set[int] = set()
     for sp in eligible_sps:
         if sp.id in acquired_ids or sp.id in seen_ids:
             continue
-        if any(player_matches_role(sp, rk) for rk in requested_roles):
-            matched_ids.append(sp.id)
+        matched_rks = [rk for rk in requested_roles if player_matches_role(sp, rk)]
+        if matched_rks:
+            # Score by multi-role coverage + demand-to-supply ratio (not raw demand % alone)
+            priority_score = len(matched_rks) * 1.2 + max(ratio_by_role.get(rk, 0.5) for rk in matched_rks)
+            matched_items.append((priority_score, sp.id))
             seen_ids.add(sp.id)
 
-    if not matched_ids:
+    if not matched_items:
         return False, "No eligible unbought players remain matching the requested roles."
 
     room.accelerated_round_num = (room.accelerated_round_num or 0) + 1
     rng = random.Random(f"{room.id}:{room.room_code}:accel:{room.accelerated_round_num}")
-    rng.shuffle(matched_ids)
+    # Group into high-priority vs standard tiers and shuffle reproducibly within tiers
+    high_tier = [sid for sc, sid in matched_items if sc >= 2.2]
+    std_tier = [sid for sc, sid in matched_items if sc < 2.2]
+    rng.shuffle(high_tier)
+    rng.shuffle(std_tier)
+    matched_ids = high_tier + std_tier
 
     room.lot_queue_json = matched_ids
     room.unsold_ids_json = []
@@ -1240,43 +1271,21 @@ def serialize_room_state(db: Session, room: AuctionRoom) -> dict:
                 }
             )
 
-    # Next 10 upcoming lots so managers can plan purse strategy
-    upcoming_lots: list[dict] = []
+    # Next upcoming lots preview (respecting blind_lot_order)
+    upcoming_preview = get_upcoming_lots_preview(db, room, count=6)
+    upcoming_lots = upcoming_preview.get("players", [])
+
+    skipped_pids = list(room.skipped_participant_ids_json or [])
+    skipped_set = set(skipped_pids)
+    skipped_team_codes = [t.historical_code for t in teams if t.participant_id in skipped_set]
+    humans_skipped = all_humans_skipped(db, room)
+
+    skipped_pids = list(room.skipped_participant_ids_json or [])
+    skipped_set = set(skipped_pids)
+    skipped_team_codes = [t.historical_code for t in teams if t.participant_id in skipped_set]
+    humans_skipped = all_humans_skipped(db, room)
+
     queue = room.lot_queue_json or []
-    next_slice = queue[room.current_lot_index + 1 : room.current_lot_index + 11]
-    if next_slice:
-        upcoming_sps = (
-            db.query(SeasonPlayer)
-            .filter(SeasonPlayer.id.in_(next_slice))
-            .all()
-        )
-        sp_by_id = {sp.id: sp for sp in upcoming_sps}
-        for sp_id in next_slice:
-            sp_item = sp_by_id.get(sp_id)
-            if not sp_item:
-                continue
-            upcoming_lots.append(
-                {
-                    "season_player_id": sp_item.id,
-                    "full_name": sp_item.player.full_name,
-                    "primary_role": sp_item.player.primary_role,
-                    "is_overseas": sp_item.player.is_overseas,
-                    "base_price": round(sp_item.base_price, 2),
-                    "rtm_eligible": bool(sp_item.rtm_eligible and rule.rtm_enabled and room.enable_rtm),
-                    "previous_team_code": sp_item.previous_team.code if sp_item.previous_team else None,
-                }
-            )
-
-    skipped_pids = list(room.skipped_participant_ids_json or [])
-    skipped_set = set(skipped_pids)
-    skipped_team_codes = [t.historical_code for t in teams if t.participant_id in skipped_set]
-    humans_skipped = all_humans_skipped(db, room)
-
-    skipped_pids = list(room.skipped_participant_ids_json or [])
-    skipped_set = set(skipped_pids)
-    skipped_team_codes = [t.historical_code for t in teams if t.participant_id in skipped_set]
-    humans_skipped = all_humans_skipped(db, room)
-
     # Current set name and remaining count in that set
     current_set_name = current_lot["lot_set"] if current_lot else None
     current_set_remaining = 0
@@ -1438,7 +1447,12 @@ def serialize_room_state(db: Session, room: AuctionRoom) -> dict:
             "current_lot": current_lot,
             "recent_bids": recent_bids,
             "upcoming_lots": upcoming_lots,
+            "upcoming_preview": upcoming_preview,
         },
+        "rtm_tracker": compute_rtm_tracker(db, room),
+        "rtm_analytics": summarize_rtm_analytics(room),
+        "demand_analytics": compute_demand_analytics(db, room),
+        "predictions": get_predictions_summary(db, room),
         "pool_summary": pool_summary,
         "ai_intelligence": analyze_ai_intelligence(db, room),
         "accelerated": {

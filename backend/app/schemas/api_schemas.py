@@ -98,6 +98,16 @@ class SimulateTournamentRequest(BaseModel):
     session_token: Optional[str] = None
     num_simulations: int = Field(default=30, ge=1, le=100)
     seed: Optional[str] = None
+    scenario_mode: str = Field(default="dynamic")
+
+
+class PredictionRequest(BaseModel):
+    session_token: str
+    season_player_id: int
+    predicted_price: Optional[float] = None
+    predicted_team_id: Optional[int] = None
+    predicted_outcome: str = Field(default="sold")
+    predicted_rtm: bool = False
 
 
 class AcceleratedRequirementsRequest(BaseModel):

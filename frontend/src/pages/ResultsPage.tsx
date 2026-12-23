@@ -32,6 +32,7 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({ roomCode, onOpenLineup
   const [tourney, setTourney] = useState<TournamentSimulationPayload | null>(null);
   const [simBusy, setSimBusy] = useState(false);
   const [simCount, setSimCount] = useState<number>(10);
+  const [scenarioMode, setScenarioMode] = useState<"realistic" | "dynamic" | "chaotic">("dynamic");
   const [selectedRunIdx, setSelectedRunIdx] = useState<number>(0);
 
   const load = (weights?: { performance: number; balance: number; depth: number }) => {
@@ -61,7 +62,7 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({ roomCode, onOpenLineup
   const runTournamentSim = async () => {
     setSimBusy(true);
     try {
-      const res = await api.simulateTournament(roomCode, simCount);
+      const res = await api.simulateTournament(roomCode, simCount, undefined, scenarioMode);
       setTourney(res);
       setSelectedRunIdx(0);
     } finally {
@@ -172,6 +173,16 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({ roomCode, onOpenLineup
                   <ClipboardList className="w-3.5 h-3.5" /> Manage Playing XI
                 </button>
               )}
+              <select
+                value={scenarioMode}
+                onChange={(e) => setScenarioMode(e.target.value as "realistic" | "dynamic" | "chaotic")}
+                className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white"
+                title="Scenario Volatility Mode"
+              >
+                <option value="realistic">Realistic Scenarios</option>
+                <option value="dynamic">Dynamic Scenarios</option>
+                <option value="chaotic">Chaotic Scenarios</option>
+              </select>
               <select
                 value={simCount}
                 onChange={(e) => setSimCount(Number(e.target.value))}
@@ -758,6 +769,25 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({ roomCode, onOpenLineup
                     </div>
                   ))}
                 </div>
+
+                {/* Tournament News & Scenario Events */}
+                {activeRun.headlines && activeRun.headlines.length > 0 && (
+                  <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-3 space-y-1.5 text-xs">
+                    <div className="text-[10px] uppercase font-bold text-amber-400">
+                      Tournament News &amp; Scenario Report ({activeRun.scenario_mode || tourney.scenario_mode || "dynamic"})
+                    </div>
+                    <div className="grid sm:grid-cols-2 gap-1.5">
+                      {activeRun.headlines.map((hl, hi) => (
+                        <div key={hi} className="text-slate-300 text-[11px]">• {hl}</div>
+                      ))}
+                    </div>
+                    {activeRun.awards?.most_impactful_scenario && (
+                      <div className="text-[11px] text-rose-300 pt-1 border-t border-slate-800/80">
+                        <strong>Most Impactful Scenario:</strong> {activeRun.awards.most_impactful_scenario}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Why Results Differ (Per-Franchise Explanations) */}
                 <div className="grid sm:grid-cols-2 gap-2 text-xs">
